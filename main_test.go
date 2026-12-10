@@ -67,12 +67,17 @@ func TestLoginAndLibrary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		library, err := openLibraryStore(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = library.db.Close() })
 		return &app{
 			yandex: yandex{
 				http: &http.Client{Transport: upstream}, musicURL: "https://music.test",
 				oauthURL: "https://oauth.test", profileURL: "https://login.test",
 			},
-			sessions: make(map[string]*loginSession), sessionStore: store,
+			sessions: make(map[string]*loginSession), sessionStore: store, libraryStore: library,
 		}
 	}
 	a := newApp()
@@ -111,7 +116,11 @@ func TestLoginAndLibrary(t *testing.T) {
 		t.Fatal("confirmation must renew the opaque cookie for the actual token lifetime")
 	}
 	cookie = finalCookies[0]
-	handler = newApp().handler()
+	if err := a.libraryStore.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a = newApp()
+	handler = a.handler()
 
 	w := call("GET", "/api/stats", cookie)
 	var stats timelineOverview
@@ -163,9 +172,60 @@ func TestLoginAndLibrary(t *testing.T) {
 	if w := call("POST", "/api/logout", cookie); w.Code != 204 {
 		t.Fatalf("logout returned %d", w.Code)
 	}
-	handler = newApp().handler()
+	if err := a.libraryStore.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newApp()
+	likes, err := loadActiveLikes(t.Context(), reopened.libraryStore.db, 42)
+	if err != nil || len(likes) != 4 || likes["1"].IsZero() || !likes["4"].IsZero() {
+		t.Fatalf("dashboard load did not persist account likes: %v, %v", likes, err)
+	}
+	handler = reopened.handler()
 	if w := call("GET", "/api/stats", cookie); w.Code != 401 {
 		t.Fatalf("stats after logout returned %d", w.Code)
+	}
+}
+
+func TestIncompleteLikesDoNotChangeSavedLibrary(t *testing.T) {
+	store := openTestLibrary(t, t.TempDir())
+	previous := time.Now().Add(-time.Hour)
+	if err := store.saveLikes(t.Context(), librarySnapshot{accountUID: 42, saved: map[string]bool{"1": true}}, previous); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, likes string }{
+		{"missing library", `{"result":{}}`},
+		{"missing tracks", `{"result":{"library":{}}}`},
+		{"null tracks", `{"result":{"library":{"tracks":null}}}`},
+		{"missing track ID", `{"result":{"library":{"tracks":[{}]}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := testTransport(func(r *http.Request) (*http.Response, error) {
+				w := httptest.NewRecorder()
+				switch r.URL.Path {
+				case "/account/status":
+					_, _ = io.WriteString(w, `{"result":{"account":{"uid":42}}}`)
+				case "/users/42/likes/tracks":
+					_, _ = io.WriteString(w, tc.likes)
+				default:
+					t.Fatalf("unexpected upstream path: %s", r.URL.Path)
+				}
+				return w.Result(), nil
+			})
+			a := &app{
+				yandex:       yandex{http: &http.Client{Transport: upstream}, musicURL: "https://music.test"},
+				libraryStore: store,
+				sessions:     map[string]*loginSession{"test-session": {token: "test-token", expiresAt: time.Now().Add(time.Hour)}},
+			}
+			r := httptest.NewRequest("GET", "/api/stats", nil)
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: "test-session"})
+			w := httptest.NewRecorder()
+			a.handler().ServeHTTP(w, r)
+			if w.Code != http.StatusBadGateway {
+				t.Fatalf("stats returned %d: %s", w.Code, w.Body)
+			}
+			assertLikes(t, store, 42, map[string]time.Time{"1": {}})
+			assertSync(t, store, 42, likesSource, previous)
+		})
 	}
 }
 

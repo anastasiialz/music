@@ -39,6 +39,7 @@ type app struct {
 	musicBrainz  *musicBrainzClient
 	genreDataDir string
 	sessionStore sessionStore
+	libraryStore *libraryStore
 	mu           sync.Mutex
 	sessions     map[string]*loginSession
 }
@@ -269,6 +270,7 @@ func (a *app) stats(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "Войдите через Яндекс, чтобы посмотреть коллекцию.")
 		return
 	}
+	observedAt := time.Now()
 	library, err := a.yandex.library(r.Context(), token)
 	switch {
 	case errors.Is(err, errUnauthorized):
@@ -279,6 +281,11 @@ func (a *app) stats(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		problem(w, 502, "Не удалось загрузить коллекцию из Яндекс Музыки.")
 	default:
+		if err := a.libraryStore.saveLikes(r.Context(), library, observedAt); err != nil {
+			log.Printf("Cannot save likes snapshot: %v", err)
+			problem(w, 500, "Не удалось сохранить коллекцию. Попробуйте ещё раз.")
+			return
+		}
 		if s := a.session(r); s != nil {
 			s.saveLibrary(library)
 		}
@@ -338,6 +345,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Cannot open the session store: %v", err)
 	}
+	library, err := openLibraryStore(dataDir)
+	if err != nil {
+		log.Fatalf("Cannot open the library store: %v", err)
+	}
 	// The community client uses the published Android OAuth device-flow credentials.
 	// See https://ym.marshal.dev/token/ for the upstream implementation.
 	a := &app{
@@ -363,6 +374,7 @@ func main() {
 		},
 		genreDataDir: dataDir,
 		sessionStore: sessions,
+		libraryStore: library,
 		sessions:     make(map[string]*loginSession),
 	}
 	server := &http.Server{

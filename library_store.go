@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/001_library.sql
+var librarySchemaV1 string
+
+// The index plus one is the on-disk schema version. Append new migrations.
+var libraryMigrations = []string{librarySchemaV1}
+
+type libraryStore struct {
+	db *sql.DB
+}
+
+func openLibraryStore(root string) (*libraryStore, error) {
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return nil, err
+	}
+	path, err := filepath.Abs(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: url.Values{
+		"_pragma": {"busy_timeout(5000)", "foreign_keys(1)"},
+		"_txlock": {"immediate"},
+	}.Encode()}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrateLibrary(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &libraryStore{db: db}, nil
+}
+
+func migrateLibrary(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version < 0 || version > len(libraryMigrations) {
+		return fmt.Errorf("unsupported library database schema version %d", version)
+	}
+	for version < len(libraryMigrations) {
+		if _, err := tx.ExecContext(ctx, libraryMigrations[version]); err != nil {
+			return fmt.Errorf("library migration %d: %w", version+1, err)
+		}
+		version++
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, version)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+const (
+	likesSource   = "likes"
+	historySource = "listening_history"
+)
+
+type libraryReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func lastLibrarySync(ctx context.Context, db libraryReader, uid int64, source string) (time.Time, error) {
+	var nanos int64
+	err := db.QueryRowContext(ctx, `SELECT last_success_at_ns FROM library_sync WHERE account_uid = ? AND source = ?`, uid, source).Scan(&nanos)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return time.Unix(0, nanos).UTC(), err
+}
+
+func updateLibrarySync(ctx context.Context, tx *sql.Tx, uid int64, source string, syncedAt time.Time) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO library_sync (account_uid, source, last_success_at_ns) VALUES (?, ?, ?)
+		ON CONFLICT (account_uid, source) DO UPDATE SET last_success_at_ns = excluded.last_success_at_ns
+		WHERE library_sync.last_success_at_ns < excluded.last_success_at_ns`, uid, source, syncedAt.UnixNano())
+	return err
+}
+
+// A zero value for an active track means Yandex did not report when it was liked.
+func loadActiveLikes(ctx context.Context, db libraryReader, uid int64) (map[string]time.Time, error) {
+	rows, err := db.QueryContext(ctx, `SELECT track_id, added_at_ns FROM library_likes WHERE account_uid = ? AND is_liked = 1`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	active := make(map[string]time.Time)
+	for rows.Next() {
+		var id string
+		var added sql.NullInt64
+		if err := rows.Scan(&id, &added); err != nil {
+			return nil, err
+		}
+		active[id] = time.Time{}
+		if added.Valid {
+			active[id] = time.Unix(0, added.Int64).UTC()
+		}
+	}
+	return active, rows.Err()
+}
+
+func sqliteTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t.UnixNano()
+}
+
+// saveLikes only accepts complete snapshots. An empty snapshot is meaningful,
+// while a nil saved map indicates that no snapshot was loaded.
+func (s *libraryStore) saveLikes(ctx context.Context, snapshot librarySnapshot, observedAt time.Time) error {
+	uid := snapshot.accountUID
+	if uid <= 0 || snapshot.saved == nil || observedAt.IsZero() {
+		return errors.New("invalid likes snapshot")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	previous, err := lastLibrarySync(ctx, tx, uid, likesSource)
+	if err != nil {
+		return err
+	}
+	if !observedAt.After(previous) {
+		return nil // A delayed request must not undo a newer snapshot.
+	}
+	active, err := loadActiveLikes(ctx, tx, uid)
+	if err != nil {
+		return err
+	}
+	const insertEvent = `INSERT INTO library_like_events
+		(account_uid, track_id, kind, observed_at_ns, occurred_at_ns, previous_sync_at_ns) VALUES (?, ?, ?, ?, ?, ?)`
+	for id := range snapshot.saved {
+		oldDate, alreadyLiked := active[id]
+		addedAt := snapshot.likedAt[id]
+		if !alreadyLiked || (!addedAt.IsZero() && !addedAt.Equal(oldDate)) {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO library_likes (account_uid, track_id, is_liked, added_at_ns)
+				VALUES (?, ?, 1, ?) ON CONFLICT (account_uid, track_id) DO UPDATE SET is_liked = 1, added_at_ns = excluded.added_at_ns`,
+				uid, id, sqliteTime(addedAt)); err != nil {
+				return err
+			}
+		}
+		if !alreadyLiked {
+			if _, err := tx.ExecContext(ctx, insertEvent, uid, id, "added", observedAt.UnixNano(), sqliteTime(addedAt), nil); err != nil {
+				return err
+			}
+		}
+		delete(active, id)
+	}
+	for id := range active {
+		if _, err := tx.ExecContext(ctx, `UPDATE library_likes SET is_liked = 0 WHERE account_uid = ? AND track_id = ?`, uid, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, insertEvent, uid, id, "removed", observedAt.UnixNano(), nil, previous.UnixNano()); err != nil {
+			return err
+		}
+	}
+	if err := updateLibrarySync(ctx, tx, uid, likesSource, observedAt); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type listeningRecord struct {
+	// The importer supplies a stable key per distinguishable listening, not per track.
+	key, trackID string
+	playedOn     string // Source's calendar date (YYYY-MM-DD), even when exact time is unknown.
+	playedAt     time.Time
+	source       string
+}
+
+// saveListeningHistory appends a completed import. Repeated or overlapping
+// windows leave existing entries intact and never move the sync time back.
+func (s *libraryStore) saveListeningHistory(ctx context.Context, uid int64, records []listeningRecord, syncedAt time.Time) error {
+	if uid <= 0 || syncedAt.IsZero() {
+		return errors.New("invalid listening history import")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, record := range records {
+		if _, err := time.Parse(time.DateOnly, record.playedOn); err != nil {
+			return errors.New("invalid listening date")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO listening_history
+			(account_uid, entry_key, track_id, played_on, played_at_ns, play_source) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (account_uid, entry_key) DO NOTHING`, uid, record.key, record.trackID,
+			record.playedOn, sqliteTime(record.playedAt), record.source); err != nil {
+			return err
+		}
+	}
+	if err := updateLibrarySync(ctx, tx, uid, historySource, syncedAt); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

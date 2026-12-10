@@ -267,7 +267,7 @@ func (y yandex) library(ctx context.Context, token string) (librarySnapshot, err
 	if err := y.request(ctx, y.musicURL+"/account/status", token, nil, &account); err != nil {
 		return librarySnapshot{}, err
 	}
-	if account.Result.Account.UID == 0 {
+	if account.Result.Account.UID <= 0 {
 		return librarySnapshot{}, errUnauthorized
 	}
 
@@ -286,8 +286,8 @@ func (y yandex) library(ctx context.Context, token string) (librarySnapshot, err
 	if err := y.request(ctx, y.musicURL+path, token, nil, &likes); err != nil {
 		return librarySnapshot{}, err
 	}
-	if likes.Result.Library == nil {
-		return librarySnapshot{}, errors.New("missing library in Yandex response")
+	if likes.Result.Library == nil || likes.Result.Library.Tracks == nil {
+		return librarySnapshot{}, errors.New("missing likes list in Yandex response")
 	}
 
 	seen := make(map[string]bool)
@@ -296,7 +296,7 @@ func (y yandex) library(ctx context.Context, token string) (librarySnapshot, err
 	for _, item := range likes.Result.Library.Tracks {
 		id := string(item.ID)
 		if id == "" {
-			continue
+			return librarySnapshot{}, errors.New("missing track ID in Yandex likes list")
 		}
 		if added, err := time.Parse(time.RFC3339Nano, item.Timestamp); err == nil && added.After(likedAt[id]) {
 			likedAt[id] = added.UTC()
