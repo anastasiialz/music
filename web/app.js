@@ -11,6 +11,13 @@ const device = element("device");
 const status = element("status");
 const retry = element("retry");
 const dashboard = element("dashboard");
+const syncPanel = element("likes-sync");
+const syncDevice = element("likes-sync-device");
+const syncEnable = element("likes-sync-enable");
+const syncDisable = element("likes-sync-disable");
+const syncRefresh = element("likes-sync-refresh");
+const syncFeedback = element("likes-sync-feedback");
+const syncDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Moscow" });
 const genreToggle = element("genre-toggle");
 const number = new Intl.NumberFormat("ru-RU");
 const percent = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 1 });
@@ -31,6 +38,9 @@ let monthRequest = 0;
 let overview = null;
 let selectedMonth = "";
 let monthPageEnd = 0;
+let syncStatusTimer;
+let syncLoginAttempt = 0;
+let syncLastSuccess;
 
 async function api(path, method = "GET") {
   const response = await fetch("/api/" + path, { method, cache: "no-store" });
@@ -59,7 +69,9 @@ function showProfile(profile = {}) {
 }
 
 function showLogin(message = "") {
+  ++generation;
   ++monthRequest;
+  hideSync();
   device.hidden = true;
   dashboard.hidden = true;
   account.hidden = true;
@@ -68,6 +80,71 @@ function showLogin(message = "") {
   login.hidden = false;
   login.disabled = false;
   status.textContent = message;
+}
+
+function hideSync() {
+  clearTimeout(syncStatusTimer);
+  ++syncLoginAttempt;
+  syncPanel.hidden = true;
+  syncDevice.hidden = true;
+  syncEnable.disabled = syncDisable.disabled = syncRefresh.disabled = false;
+  syncLastSuccess = undefined;
+  showSyncFeedback();
+}
+
+function showSyncFeedback(message = "") {
+  syncFeedback.textContent = message;
+  syncFeedback.hidden = !message;
+}
+
+function renderSyncStatus(info) {
+  const last = element("likes-sync-last");
+  last.hidden = !info.lastSuccess;
+  element("likes-sync-never").hidden = !!info.lastSuccess;
+  if (info.lastSuccess) {
+    last.dateTime = info.lastSuccess;
+    last.textContent = syncDate.format(new Date(info.lastSuccess)) + " МСК";
+  }
+  syncEnable.hidden = info.enabled;
+  syncEnable.textContent = info.error === "access_expired" ? "Подключить заново" : "Включить фоновый сбор";
+  syncDisable.hidden = !info.enabled;
+  const errors = {
+    access_expired: "Доступ к Яндекс Музыке истёк или был отозван. Подключите фоновый сбор заново.",
+    provider_error: "Не удалось получить полный список из Яндекс Музыки. Данные сохранены, сборщик попробует снова.",
+    storage_error: "Не удалось сохранить коллекцию. Сборщик попробует снова.",
+  };
+  element("likes-sync-status").textContent = info.running ? "Синхронизируем лайки…" :
+    errors[info.error] || (info.enabled ? "Фоновый сбор включён." : "Фоновый сбор выключен.");
+}
+
+async function checkSyncStatus(current, updateDashboard = true) {
+  clearTimeout(syncStatusTimer);
+  let info;
+  try {
+    info = await api("likes-sync");
+    if (current !== generation) return;
+    renderSyncStatus(info);
+    const changed = info.lastSuccess && info.lastSuccess !== syncLastSuccess;
+    if (changed && updateDashboard && !syncRefresh.disabled) {
+      const data = await api("stats");
+      if (current !== generation) return;
+      showDashboard(data, true);
+    }
+    if (!syncRefresh.disabled) syncLastSuccess = info.lastSuccess;
+  } catch (error) {
+    if (current !== generation) return;
+    if (error.status === 401) {
+      showLogin(error.message);
+      return;
+    }
+    element("likes-sync-status").textContent = "Не удалось получить статус синхронизации. Попробуем ещё раз.";
+  }
+  if (current === generation) {
+    const delay = info?.running ? 1500 : Math.min(30000, info?.intervalMillis || 30000);
+    clearTimeout(syncStatusTimer);
+    syncStatusTimer = setTimeout(() => checkSyncStatus(current), delay);
+  }
+  return info;
 }
 
 function rankings(target, rows, max, withShare, emptyText) {
@@ -263,6 +340,20 @@ function renderTimeline(data) {
     : "Пока нет треков с датой добавления.";
 }
 
+function showDashboard(data, preserveMonth = false) {
+  const month = preserveMonth ? selectedMonth : "";
+  ++monthRequest;
+  renderStats(data);
+  renderTimeline(data);
+  yearlyDashboard.render(data.years, data.genreTrends, rankings);
+  dashboard.hidden = false;
+  retry.hidden = true;
+  status.textContent = data.tracks ? "" : "В «Мне нравится» пока нет треков.";
+  if (month && data.months.some((entry) => entry.month === month)) {
+    selectMonth(month);
+  }
+}
+
 async function loadStats(initial = false) {
   const current = ++generation;
   ++monthRequest;
@@ -275,14 +366,23 @@ async function loadStats(initial = false) {
     if (current !== generation) return;
     account.hidden = false;
     showProfile(profile);
-    status.textContent = "Загружаем треки и жанры…";
-    const data = await api("stats");
+    syncPanel.hidden = false;
+    status.textContent = "Открываем сохранённую коллекцию…";
+    const info = await checkSyncStatus(current, false);
     if (current !== generation) return;
-    renderStats(data);
-    renderTimeline(data);
-    yearlyDashboard.render(data.years, data.genreTrends, rankings);
-    dashboard.hidden = false;
-    status.textContent = data.tracks ? "" : "В «Мне нравится» пока нет треков.";
+    let data;
+    try {
+      data = await api("stats");
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+    if (current !== generation) return;
+    if (data) showDashboard(data);
+    if ((!data || data.needsImport) && !info?.enabled) {
+      await refreshLikes();
+    } else if (!data) {
+      status.textContent = "Сохранённой коллекции пока нет. Ждём первую успешную синхронизацию.";
+    }
   } catch (error) {
     if (current !== generation) return;
     if (error.status === 401) {
@@ -292,6 +392,103 @@ async function loadStats(initial = false) {
       retry.hidden = false;
       account.hidden = false;
     }
+  }
+}
+
+async function refreshLikes() {
+  const current = generation;
+  syncRefresh.disabled = true;
+  showSyncFeedback("Загружаем коллекцию из Яндекс Музыки…");
+  try {
+    const data = await api("stats/refresh", "POST");
+    if (current !== generation) return;
+    showDashboard(data, true);
+    showSyncFeedback();
+  } catch (error) {
+    if (current !== generation) return;
+    if (error.status === 401) {
+      showLogin(error.message);
+      return;
+    }
+    if (dashboard.hidden) status.textContent = "Сохранённой коллекции пока нет.";
+    showSyncFeedback(error.status ? error.message : "Не удалось обновить коллекцию. Попробуйте ещё раз.");
+  } finally {
+    if (current === generation) {
+      syncRefresh.disabled = false;
+      await checkSyncStatus(current, false);
+    }
+  }
+}
+
+async function startSyncLogin() {
+  const current = generation;
+  const attempt = ++syncLoginAttempt;
+  const active = () => current === generation && attempt === syncLoginAttempt;
+  syncEnable.disabled = true;
+  showSyncFeedback("Запрашиваем код для фонового сбора…");
+  function fail(error) {
+    if (!active()) return;
+    if (error.status === 401) {
+      showLogin(error.message);
+      return;
+    }
+    syncEnable.disabled = false;
+    syncDevice.hidden = true;
+    syncEnable.focus();
+    showSyncFeedback(error.status ? error.message : "Связь прервалась. Запросите новый код.");
+  }
+  try {
+    const code = await api("likes-sync/login", "POST");
+    if (!active()) return;
+    element("likes-sync-code").textContent = code.userCode;
+    const verify = element("likes-sync-verify");
+    verify.href = code.verificationUrl;
+    syncDevice.hidden = false;
+    verify.focus();
+    showSyncFeedback("Ждём подтверждения доступа на стороне Яндекса…");
+    const poll = async () => {
+      if (!active()) return;
+      try {
+        const result = await api("likes-sync/login/status", "POST");
+        if (!active()) return;
+        if (result.ready) {
+          syncDevice.hidden = true;
+          syncEnable.disabled = false;
+          showSyncFeedback();
+          await checkSyncStatus(current);
+          if (active() && !syncDisable.hidden) syncDisable.focus();
+        } else {
+          setTimeout(poll, (result.interval || code.interval) * 1000);
+        }
+      } catch (error) {
+        fail(error);
+      }
+    };
+    setTimeout(poll, code.interval * 1000);
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function disableSync() {
+  const current = generation;
+  syncDisable.disabled = true;
+  showSyncFeedback("Выключаем фоновый сбор…");
+  try {
+    await api("likes-sync", "DELETE");
+    if (current !== generation) return;
+    showSyncFeedback("Фоновый сбор выключен. История лайков сохранена.");
+    await checkSyncStatus(current);
+    if (current === generation && !syncEnable.hidden) syncEnable.focus();
+  } catch (error) {
+    if (current !== generation) return;
+    if (error.status === 401) {
+      showLogin(error.message);
+      return;
+    }
+    showSyncFeedback(error.status ? error.message : "Не удалось выключить сбор. Попробуйте ещё раз.");
+  } finally {
+    if (current === generation) syncDisable.disabled = false;
   }
 }
 
@@ -334,6 +531,16 @@ avatar.addEventListener("error", () => { avatar.hidden = true; });
 login.addEventListener("click", startLogin);
 element("restart").addEventListener("click", startLogin);
 retry.addEventListener("click", () => loadStats());
+syncRefresh.addEventListener("click", refreshLikes);
+syncEnable.addEventListener("click", startSyncLogin);
+syncDisable.addEventListener("click", disableSync);
+element("likes-sync-cancel").addEventListener("click", () => {
+  ++syncLoginAttempt;
+  syncDevice.hidden = true;
+  syncEnable.disabled = false;
+  syncEnable.focus();
+  showSyncFeedback();
+});
 genreToggle.addEventListener("click", () => showGenres(genreToggle.getAttribute("aria-expanded") !== "true"));
 allMonths.addEventListener("click", () => selectMonth(""));
 earlierMonths.addEventListener("click", () => {
@@ -345,7 +552,7 @@ laterMonths.addEventListener("click", () => {
   renderMonthChart();
 });
 logout.addEventListener("click", async () => {
-  ++generation;
+  const current = ++generation;
   ++monthRequest;
   logout.disabled = true;
   try {
@@ -353,6 +560,7 @@ logout.addEventListener("click", async () => {
     showLogin();
   } catch {
     status.textContent = "Не удалось завершить сеанс. Попробуйте снова.";
+    await checkSyncStatus(current, false);
   } finally {
     logout.disabled = false;
   }

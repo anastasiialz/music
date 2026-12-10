@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
@@ -29,9 +30,11 @@ type loginSession struct {
 	nextPoll  time.Time
 	token     string
 	profile   listenerProfile
+	uid       int64
 	expiresAt time.Time
 	library   *librarySnapshot
 	genreJob  *genreJob
+	collector *collectorGrant
 }
 
 type app struct {
@@ -40,6 +43,7 @@ type app struct {
 	genreDataDir string
 	sessionStore sessionStore
 	libraryStore *libraryStore
+	likesSync    *likesSync
 	mu           sync.Mutex
 	sessions     map[string]*loginSession
 }
@@ -93,6 +97,7 @@ func (a *app) deleteSession(r *http.Request) error {
 	if s != nil {
 		s.clearGenreJob()
 		s.token = ""
+		s.collector = nil
 		s.expiresAt = time.Time{}
 	}
 	delete(a.sessions, id)
@@ -126,7 +131,7 @@ func problem(w http.ResponseWriter, status int, message string) {
 }
 
 func (a *app) startLogin(w http.ResponseWriter, r *http.Request) {
-	code, err := a.yandex.start(r.Context())
+	code, err := a.yandex.start(r.Context(), requestedScope, "My Music Library")
 	if err != nil {
 		problem(w, 502, "Яндекс не выдал код входа. Попробуйте ещё раз.")
 		return
@@ -218,9 +223,15 @@ func (a *app) pollLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, 502, "Яндекс не завершил вход. Попробуйте ещё раз.")
 		return
 	}
-	if !token.hasExpectedScopes() {
+	if !token.hasScopes(requestedScope) {
 		s.expiresAt = now
 		problem(w, 403, "Яндекс вернул другой набор прав. Вход остановлен.")
+		return
+	}
+	uid, err := a.yandex.accountUID(r.Context(), token.AccessToken)
+	if err != nil {
+		s.expiresAt = now
+		problem(w, 502, "Не удалось проверить аккаунт Яндекс Музыки. Начните вход заново.")
 		return
 	}
 	profile := a.yandex.profile(r.Context(), token.AccessToken)
@@ -229,13 +240,14 @@ func (a *app) pollLogin(w http.ResponseWriter, r *http.Request) {
 		maxAge = min(maxAge, time.Duration(token.ExpiresIn)*time.Second)
 	}
 	expiresAt := now.Add(maxAge)
-	if err := a.sessionStore.save(sessionID(r), token.AccessToken, profile, expiresAt); err != nil {
+	if err := a.sessionStore.save(sessionID(r), token.AccessToken, profile, expiresAt, uid); err != nil {
 		s.expiresAt = now
 		problem(w, 500, "Не удалось сохранить вход. Попробуйте войти ещё раз.")
 		return
 	}
 	s.profile = profile
 	s.token = token.AccessToken
+	s.uid = uid
 	s.code = deviceCode{}
 	s.expiresAt = expiresAt
 	writeLoginCookie(w, r, expiresAt)
@@ -264,33 +276,84 @@ func (a *app) profile(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, profile)
 }
 
-func (a *app) stats(w http.ResponseWriter, r *http.Request) {
-	token, _ := a.sessionData(r)
-	if token == "" {
+// librarySession upgrades pre-sync session records once, without sharing a
+// collector token with the browser or asking Yandex on cached dashboard reads.
+func (a *app) librarySession(w http.ResponseWriter, r *http.Request) (*loginSession, int64, string) {
+	s := a.session(r)
+	if s == nil {
 		problem(w, 401, "Войдите через Яндекс, чтобы посмотреть коллекцию.")
-		return
+		return nil, 0, ""
 	}
-	observedAt := time.Now()
-	library, err := a.yandex.library(r.Context(), token)
-	switch {
-	case errors.Is(err, errUnauthorized):
+	s.mu.Lock()
+	if s.token == "" || !time.Now().Before(s.expiresAt) {
+		s.mu.Unlock()
+		problem(w, 401, "Войдите через Яндекс, чтобы посмотреть коллекцию.")
+		return nil, 0, ""
+	}
+	if s.uid != 0 {
+		uid, token := s.uid, s.token
+		s.mu.Unlock()
+		return s, uid, token
+	}
+	uid, err := a.yandex.accountUID(r.Context(), s.token)
+	if errors.Is(err, errUnauthorized) {
+		s.mu.Unlock()
 		if err := a.deleteSession(r); err == nil {
 			writeCookie(w, r, "", -1)
 		}
 		problem(w, 401, "Сессия Яндекса завершилась. Войдите ещё раз.")
-	case err != nil:
-		problem(w, 502, "Не удалось загрузить коллекцию из Яндекс Музыки.")
-	default:
-		if err := a.libraryStore.saveLikes(r.Context(), library, observedAt); err != nil {
+		return nil, 0, ""
+	}
+	defer s.mu.Unlock()
+	if err != nil {
+		problem(w, 502, "Не удалось проверить аккаунт Яндекс Музыки. Попробуйте ещё раз.")
+		return nil, 0, ""
+	}
+	if err := a.sessionStore.save(sessionID(r), s.token, s.profile, s.expiresAt, uid); err != nil {
+		problem(w, 500, "Не удалось сохранить данные сессии.")
+		return nil, 0, ""
+	}
+	s.uid = uid
+	return s, uid, s.token
+}
+
+func (a *app) stats(w http.ResponseWriter, r *http.Request) {
+	_, uid, token := a.librarySession(w, r)
+	if uid == 0 {
+		return
+	}
+	if r.Method == http.MethodPost {
+		ctx, cancel := context.WithTimeout(r.Context(), likesSyncTimeout)
+		defer cancel()
+		observedAt := time.Now()
+		library, err := a.yandex.library(ctx, token, uid)
+		switch {
+		case errors.Is(err, errUnauthorized):
+			problem(w, 403, "Яндекс больше не разрешает обновлять коллекцию. Чтобы обновить её вручную, войдите заново.")
+			return
+		case err != nil:
+			problem(w, 502, "Яндекс Музыка не вернула полный список. Сохранённая коллекция не изменилась.")
+			return
+		}
+		if err := a.libraryStore.saveLikes(ctx, library, observedAt); err != nil {
 			log.Printf("Cannot save likes snapshot: %v", err)
 			problem(w, 500, "Не удалось сохранить коллекцию. Попробуйте ещё раз.")
 			return
 		}
-		if s := a.session(r); s != nil {
-			s.saveLibrary(library)
-		}
-		respond(w, 200, library.overview())
 	}
+	library, catalog, err := a.libraryStore.savedLibrary(r.Context(), uid)
+	if err != nil {
+		problem(w, 500, "Не удалось прочитать сохранённую коллекцию.")
+		return
+	}
+	if library.saved == nil {
+		problem(w, 404, "Коллекция пока не сохранена.")
+		return
+	}
+	respond(w, 200, struct {
+		timelineOverview
+		NeedsImport bool `json:"needsImport,omitempty"`
+	}{library.overview(), !catalog})
 }
 
 func (a *app) handler() http.Handler {
@@ -315,7 +378,12 @@ func (a *app) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/profile", a.profile)
 	mux.HandleFunc("GET /api/stats", a.stats)
+	mux.HandleFunc("POST /api/stats/refresh", a.stats)
 	mux.HandleFunc("GET /api/stats/month/{month}", a.monthStats)
+	mux.HandleFunc("GET /api/likes-sync", a.likesSyncStatus)
+	mux.HandleFunc("DELETE /api/likes-sync", a.stopLikesSync)
+	mux.HandleFunc("POST /api/likes-sync/login", a.startLikesSyncLogin)
+	mux.HandleFunc("POST /api/likes-sync/login/status", a.pollLikesSyncLogin)
 	mux.HandleFunc("GET /api/genres/musicbrainz", a.externalGenres)
 	mux.HandleFunc("POST /api/genres/musicbrainz", a.externalGenres)
 	protected := http.NewCrossOriginProtection().Handler(mux)
@@ -349,6 +417,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Cannot open the library store: %v", err)
 	}
+	interval, err := likesSyncInterval(os.Getenv("MUSIC_LIKES_SYNC_INTERVAL"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	// The community client uses the published Android OAuth device-flow credentials.
 	// See https://ym.marshal.dev/token/ for the upstream implementation.
 	a := &app{
@@ -376,6 +448,10 @@ func main() {
 		sessionStore: sessions,
 		libraryStore: library,
 		sessions:     make(map[string]*loginSession),
+	}
+	a.likesSync, err = openLikesSync(context.Background(), dataDir, a.yandex, library, interval)
+	if err != nil {
+		log.Fatalf("Cannot open the likes collector: %v", err)
 	}
 	server := &http.Server{
 		Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: a.handler(),

@@ -57,19 +57,9 @@ func (s *loginSession) clearGenreJob() {
 	}
 }
 
-func (s *loginSession) saveLibrary(library librarySnapshot) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.library != nil && !reflect.DeepEqual(*s.library, library) {
-		s.clearGenreJob()
-	}
-	s.library = &library
-}
-
 func (a *app) externalGenres(w http.ResponseWriter, r *http.Request) {
-	s := a.session(r)
-	if s == nil {
-		problem(w, 401, "Войдите через Яндекс, чтобы посмотреть коллекцию.")
+	s, uid, _ := a.librarySession(w, r)
+	if uid == 0 {
 		return
 	}
 	s.mu.Lock()
@@ -78,13 +68,21 @@ func (a *app) externalGenres(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "Войдите через Яндекс, чтобы посмотреть коллекцию.")
 		return
 	}
-	if s.library == nil {
+	library, _, err := a.libraryStore.savedLibrary(r.Context(), uid)
+	if err != nil {
+		problem(w, 500, "Не удалось прочитать сохранённую коллекцию.")
+		return
+	}
+	if library.saved == nil {
 		problem(w, 409, "Сначала загрузите коллекцию из Яндекс Музыки.")
 		return
 	}
+	if s.library != nil && !reflect.DeepEqual(*s.library, library) {
+		s.clearGenreJob()
+	}
+	s.library = &library
 	job := s.genreJob
 	if r.Method == http.MethodPost && (job == nil || (r.URL.Query().Get("retry") == "1" && job.result().Done)) {
-		library := *s.library
 		ctx, cancel := context.WithDeadline(context.Background(), s.expiresAt)
 		job = &genreJob{cancel: cancel, counts: make(map[string]int)}
 		job.progress.Total = library.stats.Tracks

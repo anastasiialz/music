@@ -48,11 +48,15 @@ func TestMusicBrainzGenreReport(t *testing.T) {
 		t.Fatalf("Yandex must prefer track genre, got %q", got)
 	}
 	saved := map[string]bool{"1": true, "2": true}
-	library := &librarySnapshot{accountUID: 42, tracks: []track{entry}, saved: saved, stats: summarize([]track{entry}, saved, nil)}
+	library := openTestLibrary(t, t.TempDir())
+	if err := library.saveLikes(t.Context(), librarySnapshot{accountUID: 42, tracks: []track{entry}, saved: saved}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	app := &app{
 		genreDataDir: t.TempDir(),
 		musicBrainz:  &musicBrainzClient{http: &http.Client{Transport: upstream}, musicBrainzURL: "https://musicbrainz.test"},
-		sessions:     map[string]*loginSession{"session": {token: "yandex-token", expiresAt: time.Now().Add(time.Minute), library: library}},
+		libraryStore: library,
+		sessions:     map[string]*loginSession{"session": {token: "yandex-token", expiresAt: time.Now().Add(time.Minute), uid: 42}},
 	}
 	handler := app.handler()
 	call := func(method string, authenticated bool) *httptest.ResponseRecorder {

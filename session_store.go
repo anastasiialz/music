@@ -25,6 +25,7 @@ type sessionRecord struct {
 type storedSession struct {
 	Token   string          `json:"token"`
 	Profile listenerProfile `json:"profile"`
+	UID     int64           `json:"uid,omitempty"`
 }
 
 func openSessionStore(root string) (sessionStore, error) {
@@ -78,7 +79,7 @@ func readSessionRecord(path string) (sessionRecord, error) {
 	return record, err
 }
 
-func (s sessionStore) save(id, token string, profile listenerProfile, expiresAt time.Time) error {
+func (s sessionStore) save(id, token string, profile listenerProfile, expiresAt time.Time, uid int64) error {
 	if s.dir == "" {
 		return nil
 	}
@@ -86,7 +87,7 @@ func (s sessionStore) save(id, token string, profile listenerProfile, expiresAt 
 	if err != nil {
 		return err
 	}
-	plain, err := json.Marshal(storedSession{Token: token, Profile: profile})
+	plain, err := json.Marshal(storedSession{Token: token, Profile: profile, UID: uid})
 	if err != nil {
 		return err
 	}
@@ -125,7 +126,7 @@ func (s sessionStore) load(id string, now time.Time) *loginSession {
 	if err := json.Unmarshal(plain, &saved); err != nil || saved.Token == "" {
 		return nil
 	}
-	return &loginSession{token: saved.Token, profile: saved.Profile, expiresAt: record.ExpiresAt}
+	return &loginSession{token: saved.Token, profile: saved.Profile, expiresAt: record.ExpiresAt, uid: saved.UID}
 }
 
 func (s sessionStore) remove(id string) error {

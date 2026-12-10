@@ -54,6 +54,12 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .panel { padding: 23px; }
 .panel h2 { font-size: 1.35rem; letter-spacing: -.025em; margin: 0; }
 .panel .note { margin: 1px 0 17px; }
+.likes-sync { margin: 20px 0; }
+.likes-sync-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 22px; }
+.likes-sync .note { margin: 5px 0 0; }
+.likes-sync .note:empty { display: none; }
+.likes-sync .device { margin-top: 14px; }
+.likes-sync time { color: var(--lavender); }
 .rank { padding: 0; margin: 0; list-style: none; display: grid; gap: 13px; }
 .rank-row { display: flex; gap: 12px; justify-content: space-between; }
 .rank-name { overflow-wrap: anywhere; }

@@ -121,27 +121,23 @@ func (s librarySnapshot) reportForMonth(start time.Time) monthReport {
 }
 
 func (a *app) monthStats(w http.ResponseWriter, r *http.Request) {
-	s := a.session(r)
-	if s == nil {
-		problem(w, 401, "Войдите через Яндекс, чтобы посмотреть коллекцию.")
-		return
-	}
-	s.mu.Lock()
-	active := s.token != "" && time.Now().Before(s.expiresAt)
-	library := s.library
-	s.mu.Unlock()
-	if !active {
-		problem(w, 401, "Войдите через Яндекс, чтобы посмотреть коллекцию.")
-		return
-	}
-	if library == nil {
-		problem(w, 409, "Сначала загрузите коллекцию из Яндекс Музыки.")
+	_, uid, _ := a.librarySession(w, r)
+	if uid == 0 {
 		return
 	}
 	month := r.PathValue("month")
 	start, err := time.ParseInLocation(monthFormat, month, timelineLocation)
 	if err != nil || start.Format(monthFormat) != month {
 		problem(w, 400, "Не удалось распознать выбранный месяц.")
+		return
+	}
+	library, _, err := a.libraryStore.savedLibrary(r.Context(), uid)
+	if err != nil {
+		problem(w, 500, "Не удалось прочитать сохранённую коллекцию.")
+		return
+	}
+	if library.saved == nil {
+		problem(w, 409, "Сначала загрузите коллекцию из Яндекс Музыки.")
 		return
 	}
 	respond(w, 200, library.reportForMonth(start))

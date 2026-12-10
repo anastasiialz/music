@@ -18,7 +18,7 @@ func TestSessionStoreRejectsTamperingAndExpiredSessions(t *testing.T) {
 	id := randomID()
 	profile := listenerProfile{Name: "Test profile"}
 	expiration := time.Now().Add(time.Hour)
-	if err := store.save(id, "test-access-token", profile, expiration); err != nil {
+	if err := store.save(id, "test-access-token", profile, expiration, 42); err != nil {
 		t.Fatal(err)
 	}
 	path := store.path(id)
@@ -37,7 +37,7 @@ func TestSessionStoreRejectsTamperingAndExpiredSessions(t *testing.T) {
 		t.Fatal("session data was stored as plaintext")
 	}
 	if got := store.load(id, time.Now()); got == nil || got.token != "test-access-token" ||
-		got.profile != profile || !got.expiresAt.Equal(expiration) {
+		got.profile != profile || !got.expiresAt.Equal(expiration) || got.uid != 42 {
 		t.Fatal("saved session could not be restored")
 	}
 	wrongID := randomID()
@@ -62,7 +62,7 @@ func TestSessionStoreRejectsTamperingAndExpiredSessions(t *testing.T) {
 	if store.load(id, time.Now()) != nil {
 		t.Fatal("changing expiry on disk must invalidate the session")
 	}
-	if err := store.save(id, "old-token", profile, time.Now().Add(-time.Second)); err != nil {
+	if err := store.save(id, "old-token", profile, time.Now().Add(-time.Second), 0); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := openSessionStore(root)

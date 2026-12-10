@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,7 +121,7 @@ func TestLibraryMigrationKeepsSessionsAndMusicBrainz(t *testing.T) {
 	}
 	id := "test-session"
 	now := time.Now()
-	if err := sessions.save(id, "test-token", listenerProfile{}, now.Add(time.Hour)); err != nil {
+	if err := sessions.save(id, "test-token", listenerProfile{}, now.Add(time.Hour), 0); err != nil {
 		t.Fatal(err)
 	}
 	genres, err := openGenreStore(root, 42)
@@ -130,17 +131,42 @@ func TestLibraryMigrationKeepsSessionsAndMusicBrainz(t *testing.T) {
 	if err := genres.save("test-track", "Jazz"); err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(root, "library.sqlite")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dsn := url.URL{Scheme: "file", Path: path}
+	old, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.ExecContext(t.Context(), librarySchemaV1+`PRAGMA user_version = 1;
+		INSERT INTO library_likes (account_uid, track_id, is_liked) VALUES (42, 'old-like', 1);
+		INSERT INTO library_sync (account_uid, source, last_success_at_ns) VALUES (42, 'likes', 1);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		store := openTestLibrary(t, root)
 		var version int
 		if err := store.db.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version); err != nil || version != len(libraryMigrations) {
 			t.Fatalf("schema version = %d, err = %v", version, err)
 		}
+		snapshot, hasCatalog, err := store.savedLibrary(t.Context(), 42)
+		if err != nil || hasCatalog || !snapshot.saved["old-like"] {
+			t.Fatalf("v1 likes did not survive migration: %+v, catalog = %v, error = %v", snapshot, hasCatalog, err)
+		}
 		if err := store.db.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if session := sessions.load(id, now); session == nil || session.token != "test-token" {
+	if session := sessions.load(id, now); session == nil || session.token != "test-token" || session.uid != 0 {
 		t.Fatal("existing session did not survive migration")
 	}
 	if genre, found, err := genres.lookup("test-track"); err != nil || !found || genre != "Jazz" {

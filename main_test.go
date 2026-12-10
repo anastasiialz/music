@@ -18,7 +18,11 @@ func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestLoginAndLibrary(t *testing.T) {
+	offline := false
 	upstream := testTransport(func(r *http.Request) (*http.Response, error) {
+		if offline {
+			t.Errorf("cached dashboard unexpectedly called Yandex: %s", r.URL.Path)
+		}
 		w := httptest.NewRecorder()
 		var response string
 		switch r.URL.Path {
@@ -122,6 +126,18 @@ func TestLoginAndLibrary(t *testing.T) {
 	a = newApp()
 	handler = a.handler()
 
+	if w := call("GET", "/api/stats", cookie); w.Code != 404 {
+		t.Fatalf("uncached stats returned %d: %s", w.Code, w.Body)
+	}
+	if w := call("POST", "/api/stats/refresh", cookie); w.Code != 200 {
+		t.Fatalf("first import returned %d: %s", w.Code, w.Body)
+	}
+	if err := a.libraryStore.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	offline = true
+	a = newApp()
+	handler = a.handler()
 	w := call("GET", "/api/stats", cookie)
 	var stats timelineOverview
 	if err := json.Unmarshal(w.Body.Bytes(), &stats); err != nil || w.Code != 200 {
@@ -197,6 +213,11 @@ func TestIncompleteLikesDoNotChangeSavedLibrary(t *testing.T) {
 		{"missing tracks", `{"result":{"library":{}}}`},
 		{"null tracks", `{"result":{"library":{"tracks":null}}}`},
 		{"missing track ID", `{"result":{"library":{"tracks":[{}]}}}`},
+		{"count mismatch", `{"result":{"library":{"count":2,"tracks":[]}}}`},
+		{"more pages", `{"result":{"library":{"hasMore":true,"tracks":[]}}}`},
+		{"wrong account", `{"result":{"library":{"uid":43,"tracks":[]}}}`},
+		{"truncated JSON", `{"result":{"library":{"tracks":[]}`},
+		{"trailing content", `{"result":{"library":{"tracks":[]}}}{}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := testTransport(func(r *http.Request) (*http.Response, error) {
@@ -216,7 +237,7 @@ func TestIncompleteLikesDoNotChangeSavedLibrary(t *testing.T) {
 				libraryStore: store,
 				sessions:     map[string]*loginSession{"test-session": {token: "test-token", expiresAt: time.Now().Add(time.Hour)}},
 			}
-			r := httptest.NewRequest("GET", "/api/stats", nil)
+			r := httptest.NewRequest("POST", "/api/stats/refresh", nil)
 			r.AddCookie(&http.Cookie{Name: cookieName, Value: "test-session"})
 			w := httptest.NewRecorder()
 			a.handler().ServeHTTP(w, r)
@@ -230,7 +251,7 @@ func TestIncompleteLikesDoNotChangeSavedLibrary(t *testing.T) {
 }
 
 func TestExpectedScopes(t *testing.T) {
-	if !(tokenResponse{}).hasExpectedScopes() {
+	if !(tokenResponse{}).hasScopes(requestedScope) {
 		t.Error("Yandex omits scope when the requested grants are unchanged")
 	}
 	for _, tc := range []struct {
@@ -246,7 +267,7 @@ func TestExpectedScopes(t *testing.T) {
 	} {
 		t.Run(tc.scope, func(t *testing.T) {
 			token := tokenResponse{Scope: &tc.scope}
-			if allowed := token.hasExpectedScopes(); allowed != tc.allowed {
+			if allowed := token.hasScopes(requestedScope); allowed != tc.allowed {
 				t.Fatalf("allowed = %v, want %v", allowed, tc.allowed)
 			}
 		})

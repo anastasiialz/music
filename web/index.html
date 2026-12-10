@@ -43,6 +43,30 @@
         <noscript>Для входа и просмотра статистики включите JavaScript.</noscript>
       </div>
     </section>
+    <section id="likes-sync" class="panel likes-sync" aria-labelledby="likes-sync-title" hidden>
+      <div class="likes-sync-header">
+        <div>
+          <h2 id="likes-sync-title">Синхронизация лайков</h2>
+          <p class="note">Сохраняет добавления и снятия лайков, даже когда вкладка закрыта.</p>
+          <p class="note">Последнее обновление <time id="likes-sync-last" hidden></time><span id="likes-sync-never">— ещё не было</span></p>
+          <p id="likes-sync-status" class="note" role="status"></p>
+        </div>
+        <div class="device-actions">
+          <button id="likes-sync-refresh" class="button secondary" type="button">Обновить сейчас</button>
+          <button id="likes-sync-enable" class="button secondary" type="button" hidden>Включить фоновый сбор</button>
+          <button id="likes-sync-disable" class="button secondary" type="button" hidden>Выключить фоновый сбор</button>
+        </div>
+      </div>
+      <div id="likes-sync-device" class="device" hidden>
+        <p>Введите код в том же аккаунте Яндекса. Для сбора нужен только доступ на чтение Яндекс Музыки.</p>
+        <div class="device-actions">
+          <strong id="likes-sync-code" class="code"></strong>
+          <a id="likes-sync-verify" class="button primary" target="_blank" rel="noopener noreferrer">Открыть Яндекс</a>
+          <button id="likes-sync-cancel" class="button secondary" type="button">Отмена</button>
+        </div>
+      </div>
+      <p id="likes-sync-feedback" class="note" role="status" hidden></p>
+    </section>
     <section id="dashboard" class="dashboard" aria-label="Статистика коллекции" hidden>
       <section class="panel timeline" aria-labelledby="timeline-title">
         <div class="timeline-header">

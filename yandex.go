@@ -75,14 +75,22 @@ func (y yandex) request(ctx context.Context, endpoint, token string, form url.Va
 	if resp.StatusCode != http.StatusOK && !(oauthPoll && resp.StatusCode == http.StatusBadRequest) {
 		return fmt.Errorf("Yandex returned HTTP %d", resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out)
+	bodyLimit := &io.LimitedReader{R: resp.Body, N: (32 << 20) + 1}
+	decoder := json.NewDecoder(bodyLimit)
+	if err := decoder.Decode(out); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF || bodyLimit.N == 0 {
+		return errors.New("invalid Yandex response body")
+	}
+	return nil
 }
 
-func (y yandex) start(ctx context.Context) (deviceCode, error) {
+func (y yandex) start(ctx context.Context, scope, deviceName string) (deviceCode, error) {
 	var code deviceCode
 	err := y.request(ctx, y.oauthURL+"/device/code", "", url.Values{
-		"client_id": {y.clientID}, "device_name": {"My Music Library"}, "device_id": {randomID()},
-		"scope": {requestedScope},
+		"client_id": {y.clientID}, "device_name": {deviceName}, "device_id": {randomID()},
+		"scope": {scope},
 	}, &code)
 	if err == nil && (code.DeviceCode == "" || code.UserCode == "" || code.ExpiresIn < 1) {
 		err = errors.New("invalid device code response")
@@ -101,20 +109,21 @@ func (y yandex) poll(ctx context.Context, code string) (tokenResponse, error) {
 
 // An omitted scope means Yandex granted the requested set. If it reports
 // effective scopes explicitly, only the requested rights are accepted.
-func (t tokenResponse) hasExpectedScopes() bool {
+func (t tokenResponse) hasScopes(required string) bool {
 	if t.Scope == nil {
 		return true
 	}
+	expected := strings.Fields(required)
 	scopes := make(map[string]bool)
 	for _, scope := range strings.Fields(*t.Scope) {
-		switch scope {
-		case musicScope, nameScope, avatarScope:
-			scopes[scope] = true
-		default:
+		scopes[scope] = true
+	}
+	for _, scope := range expected {
+		if !scopes[scope] {
 			return false
 		}
 	}
-	return scopes[musicScope] && scopes[nameScope] && scopes[avatarScope]
+	return len(scopes) == len(expected)
 }
 
 type listenerProfile struct {
@@ -256,7 +265,7 @@ type librarySnapshot struct {
 	stats       libraryStats
 }
 
-func (y yandex) library(ctx context.Context, token string) (librarySnapshot, error) {
+func (y yandex) accountUID(ctx context.Context, token string) (int64, error) {
 	var account struct {
 		Result struct {
 			Account struct {
@@ -265,16 +274,24 @@ func (y yandex) library(ctx context.Context, token string) (librarySnapshot, err
 		} `json:"result"`
 	}
 	if err := y.request(ctx, y.musicURL+"/account/status", token, nil, &account); err != nil {
-		return librarySnapshot{}, err
+		return 0, err
 	}
 	if account.Result.Account.UID <= 0 {
-		return librarySnapshot{}, errUnauthorized
+		return 0, errors.New("missing account ID in Yandex response")
 	}
+	return account.Result.Account.UID, nil
+}
 
+func (y yandex) library(ctx context.Context, token string, uid int64) (librarySnapshot, error) {
 	var likes struct {
 		Result struct {
 			Library *struct {
-				Tracks []struct {
+				UID        int64  `json:"uid"`
+				Count      *int   `json:"count"`
+				TrackCount *int   `json:"trackCount"`
+				HasMore    bool   `json:"hasMore"`
+				NextCursor string `json:"nextCursor"`
+				Tracks     []struct {
 					ID        catalogID `json:"id"`
 					AlbumID   catalogID `json:"albumId"`
 					Timestamp string    `json:"timestamp"`
@@ -282,23 +299,29 @@ func (y yandex) library(ctx context.Context, token string) (librarySnapshot, err
 			} `json:"library"`
 		} `json:"result"`
 	}
-	path := "/users/" + strconv.FormatInt(account.Result.Account.UID, 10) + "/likes/tracks"
+	path := "/users/" + strconv.FormatInt(uid, 10) + "/likes/tracks"
 	if err := y.request(ctx, y.musicURL+path, token, nil, &likes); err != nil {
 		return librarySnapshot{}, err
 	}
-	if likes.Result.Library == nil || likes.Result.Library.Tracks == nil {
-		return librarySnapshot{}, errors.New("missing likes list in Yandex response")
+	list := likes.Result.Library
+	if list == nil || list.Tracks == nil || (list.UID != 0 && list.UID != uid) || list.HasMore || list.NextCursor != "" {
+		return librarySnapshot{}, errors.New("missing or incomplete Yandex likes list")
+	}
+	for _, count := range []*int{list.Count, list.TrackCount} {
+		if count != nil && *count != len(list.Tracks) {
+			return librarySnapshot{}, errors.New("Yandex likes count does not match track list")
+		}
 	}
 
 	seen := make(map[string]bool)
 	likedAt := make(map[string]time.Time)
 	var ids []string
-	for _, item := range likes.Result.Library.Tracks {
+	for _, item := range list.Tracks {
 		id := string(item.ID)
-		if id == "" {
+		if strings.TrimSpace(id) == "" {
 			return librarySnapshot{}, errors.New("missing track ID in Yandex likes list")
 		}
-		if added, err := time.Parse(time.RFC3339Nano, item.Timestamp); err == nil && added.After(likedAt[id]) {
+		if added, err := time.Parse(time.RFC3339Nano, item.Timestamp); err == nil && added.After(likedAt[id]) && time.Unix(0, added.UnixNano()).Equal(added) {
 			likedAt[id] = added.UTC()
 		}
 		if seen[id] {
@@ -321,20 +344,23 @@ func (y yandex) library(ctx context.Context, token string) (librarySnapshot, err
 			"with-positions": {"false"},
 		}, &batch)
 		if err != nil {
-			return librarySnapshot{}, err
+			return librarySnapshot{}, fmt.Errorf("load track metadata: %v", err)
 		}
 		if batch.Result == nil {
 			return librarySnapshot{}, errors.New("missing tracks in Yandex response")
 		}
-		tracks = append(tracks, (*batch.Result)...)
+		for _, entry := range *batch.Result {
+			if seen[string(entry.ID)] {
+				tracks = append(tracks, entry)
+			}
+		}
 	}
 	var labels map[string]string
 	if len(tracks) > 0 {
 		labels = y.genreLabels(ctx)
 	}
 	return librarySnapshot{
-		accountUID: account.Result.Account.UID, tracks: tracks, saved: seen,
-		likedAt: likedAt, genreLabels: labels, stats: summarize(tracks, seen, labels),
+		accountUID: uid, tracks: tracks, saved: seen, likedAt: likedAt, genreLabels: labels,
 	}, nil
 }
 
