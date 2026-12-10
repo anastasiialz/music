@@ -1,0 +1,15 @@
+services:
+  music:
+    build: .
+    ports:
+      - "127.0.0.1:${MUSIC_PORT:-8097}:8080"
+    environment:
+      YANDEX_CLIENT_ID: ${YANDEX_CLIENT_ID:-}
+      YANDEX_CLIENT_SECRET: ${YANDEX_CLIENT_SECRET:-}
+      MUSICBRAINZ_USER_AGENT: ${MUSICBRAINZ_USER_AGENT:-}
+      MUSICBRAINZ_BASE_URL: ${MUSICBRAINZ_BASE_URL:-}
+    volumes:
+      - music-data:/var/lib/music
+
+volumes:
+  music-data:
