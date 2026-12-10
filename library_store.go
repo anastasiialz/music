@@ -21,8 +21,11 @@ var librarySchemaV1 string
 //go:embed migrations/002_likes_sync.sql
 var librarySchemaV2 string
 
+//go:embed migrations/003_listening_history.sql
+var librarySchemaV3 string
+
 // The index plus one is the on-disk schema version. Append new migrations.
-var libraryMigrations = []string{librarySchemaV1, librarySchemaV2}
+var libraryMigrations = []string{librarySchemaV1, librarySchemaV2, librarySchemaV3}
 
 type libraryStore struct {
 	db *sql.DB
@@ -262,7 +265,7 @@ type listeningRecord struct {
 
 // saveListeningHistory appends a completed import. Repeated or overlapping
 // windows leave existing entries intact and never move the sync time back.
-func (s *libraryStore) saveListeningHistory(ctx context.Context, uid int64, records []listeningRecord, syncedAt time.Time) error {
+func (s *libraryStore) saveListeningHistory(ctx context.Context, uid int64, window listeningWindow, syncedAt time.Time) error {
 	if uid <= 0 || syncedAt.IsZero() {
 		return errors.New("invalid listening history import")
 	}
@@ -271,14 +274,24 @@ func (s *libraryStore) saveListeningHistory(ctx context.Context, uid int64, reco
 		return err
 	}
 	defer tx.Rollback()
-	for _, record := range records {
+	insert, err := tx.PrepareContext(ctx, `INSERT INTO listening_history
+		(account_uid, entry_key, track_id, played_on, played_at_ns, play_source) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (account_uid, entry_key) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	defer insert.Close()
+	for _, record := range window.records {
 		if _, err := time.Parse(time.DateOnly, record.playedOn); err != nil {
 			return errors.New("invalid listening date")
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO listening_history
-			(account_uid, entry_key, track_id, played_on, played_at_ns, play_source) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (account_uid, entry_key) DO NOTHING`, uid, record.key, record.trackID,
+		if _, err := insert.ExecContext(ctx, uid, record.key, record.trackID,
 			record.playedOn, sqliteTime(record.playedAt), record.source); err != nil {
+			return err
+		}
+	}
+	if window.oldestDay != "" {
+		if err := updateHistoryCoverage(ctx, tx, uid, window.oldestDay, syncedAt); err != nil {
 			return err
 		}
 	}
@@ -286,4 +299,54 @@ func (s *libraryStore) saveListeningHistory(ctx context.Context, uid int64, reco
 		return err
 	}
 	return tx.Commit()
+}
+
+func updateHistoryCoverage(ctx context.Context, tx *sql.Tx, uid int64, oldestDay string, at time.Time) error {
+	if _, err := time.Parse(time.DateOnly, oldestDay); err != nil {
+		return errors.New("invalid listening history window")
+	}
+	var previous int64
+	err := tx.QueryRowContext(ctx, `SELECT last_nonempty_at_ns FROM listening_history_coverage WHERE account_uid = ?`, uid).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = tx.ExecContext(ctx, `INSERT INTO listening_history_coverage (account_uid, last_nonempty_at_ns) VALUES (?, ?)`, uid, at.UnixNano())
+		return err
+	}
+	if err != nil || previous >= at.UnixNano() {
+		return err
+	}
+	previousDay := time.Unix(0, previous).In(timelineLocation).Format(time.DateOnly)
+	if oldestDay > previousDay {
+		// The provider no longer shows the last observed day. This is a
+		// possible gap, not evidence there was any activity in it.
+		_, err = tx.ExecContext(ctx, `UPDATE listening_history_coverage SET last_nonempty_at_ns = ?,
+			gap_after = ?, gap_before = ? WHERE account_uid = ?`, at.UnixNano(), previousDay, oldestDay, uid)
+	} else {
+		_, err = tx.ExecContext(ctx, `UPDATE listening_history_coverage SET last_nonempty_at_ns = ? WHERE account_uid = ?`, at.UnixNano(), uid)
+	}
+	return err
+}
+
+type listeningHistoryStatus struct {
+	LastSuccess *time.Time `json:"lastSuccess,omitempty"`
+	From        string     `json:"from,omitempty"`
+	To          string     `json:"to,omitempty"`
+	GapAfter    string     `json:"gapAfter,omitempty"`
+	GapBefore   string     `json:"gapBefore,omitempty"`
+}
+
+func (s *libraryStore) listeningHistoryStatus(ctx context.Context, uid int64) (listeningHistoryStatus, error) {
+	var info listeningHistoryStatus
+	var last sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT last_success_at_ns FROM library_sync WHERE account_uid = ?1 AND source = 'listening_history'),
+		COALESCE((SELECT played_on FROM listening_history WHERE account_uid = ?1 ORDER BY played_on LIMIT 1), ''),
+		COALESCE((SELECT played_on FROM listening_history WHERE account_uid = ?1 ORDER BY played_on DESC LIMIT 1), ''),
+		COALESCE((SELECT gap_after FROM listening_history_coverage WHERE account_uid = ?1), ''),
+		COALESCE((SELECT gap_before FROM listening_history_coverage WHERE account_uid = ?1), '')`, uid).
+		Scan(&last, &info.From, &info.To, &info.GapAfter, &info.GapBefore)
+	if last.Valid {
+		at := time.Unix(0, last.Int64).UTC()
+		info.LastSuccess = &at
+	}
+	return info, err
 }

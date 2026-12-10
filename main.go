@@ -384,6 +384,8 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("DELETE /api/likes-sync", a.stopLikesSync)
 	mux.HandleFunc("POST /api/likes-sync/login", a.startLikesSyncLogin)
 	mux.HandleFunc("POST /api/likes-sync/login/status", a.pollLikesSyncLogin)
+	mux.HandleFunc("PUT /api/likes-sync/history", a.setHistorySync)
+	mux.HandleFunc("DELETE /api/likes-sync/history", a.setHistorySync)
 	mux.HandleFunc("GET /api/genres/musicbrainz", a.externalGenres)
 	mux.HandleFunc("POST /api/genres/musicbrainz", a.externalGenres)
 	protected := http.NewCrossOriginProtection().Handler(mux)

@@ -60,6 +60,9 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .likes-sync .note:empty { display: none; }
 .likes-sync .device { margin-top: 14px; }
 .likes-sync time { color: var(--lavender); }
+.history-sync { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
+.history-sync h3 { margin: 0; }
+.history-sync .likes-sync-header > div { flex: 1 1 32rem; }
 .rank { padding: 0; margin: 0; list-style: none; display: grid; gap: 13px; }
 .rank-row { display: flex; gap: 12px; justify-content: space-between; }
 .rank-name { overflow-wrap: anywhere; }

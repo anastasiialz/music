@@ -66,6 +66,20 @@
         </div>
       </div>
       <p id="likes-sync-feedback" class="note" role="status" hidden></p>
+      <section class="history-sync" aria-labelledby="history-sync-title">
+        <div class="likes-sync-header">
+          <div>
+            <h3 id="history-sync-title">История прослушиваний</h3>
+            <p class="note">Сохраняет недавние записи Яндекса по дням. Точного времени, устройства, признака пропуска или дослушивания в ответе нет.</p>
+            <p class="note">Последний импорт <time id="history-sync-last" hidden></time><span id="history-sync-never">— ещё не было</span></p>
+            <p id="history-sync-period" class="note" hidden></p>
+            <p id="history-sync-gap" class="note" hidden></p>
+            <p id="history-sync-status" class="note" role="status"></p>
+            <p id="history-sync-feedback" class="note" role="status" hidden></p>
+          </div>
+          <button id="history-sync-toggle" class="button secondary" type="button" hidden>Включить историю</button>
+        </div>
+      </section>
     </section>
     <section id="dashboard" class="dashboard" aria-label="Статистика коллекции" hidden>
       <section class="panel timeline" aria-labelledby="timeline-title">

@@ -17,7 +17,10 @@ const syncEnable = element("likes-sync-enable");
 const syncDisable = element("likes-sync-disable");
 const syncRefresh = element("likes-sync-refresh");
 const syncFeedback = element("likes-sync-feedback");
+const historyToggle = element("history-sync-toggle");
+const historyFeedback = element("history-sync-feedback");
 const syncDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Moscow" });
+const historyDay = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "UTC" });
 const genreToggle = element("genre-toggle");
 const number = new Intl.NumberFormat("ru-RU");
 const percent = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 1 });
@@ -88,6 +91,9 @@ function hideSync() {
   syncPanel.hidden = true;
   syncDevice.hidden = true;
   syncEnable.disabled = syncDisable.disabled = syncRefresh.disabled = false;
+  historyToggle.disabled = false;
+  renderHistorySync({}, false);
+  historyFeedback.hidden = true;
   syncLastSuccess = undefined;
   showSyncFeedback();
 }
@@ -115,6 +121,45 @@ function renderSyncStatus(info) {
   };
   element("likes-sync-status").textContent = info.running ? "Синхронизируем лайки…" :
     errors[info.error] || (info.enabled ? "Фоновый сбор включён." : "Фоновый сбор выключен.");
+  renderHistorySync(info.history || {}, info.enabled);
+}
+
+function renderHistorySync(info, collectorEnabled) {
+  const last = element("history-sync-last");
+  const period = element("history-sync-period");
+  const gap = element("history-sync-gap");
+  const status = element("history-sync-status");
+  const day = (value) => historyDay.format(new Date(value));
+  last.hidden = !info.lastSuccess;
+  element("history-sync-never").hidden = !!info.lastSuccess;
+  if (info.lastSuccess) {
+    last.dateTime = info.lastSuccess;
+    last.textContent = syncDate.format(new Date(info.lastSuccess)) + " МСК";
+  } else {
+    last.removeAttribute("datetime");
+    last.textContent = "";
+  }
+  period.hidden = !info.lastSuccess && !info.from;
+  if (info.from) {
+    period.textContent = "Сохранены записи за " + (info.from === info.to ? day(info.from) : `${day(info.from)} — ${day(info.to)}`) + ".";
+  } else {
+    period.textContent = "Сохранённых записей пока нет.";
+  }
+  gap.hidden = !info.gapAfter;
+  gap.textContent = info.gapAfter ?
+    `Возможен пробел между ${day(info.gapAfter)} и ${day(info.gapBefore)}. Новое окно истории не перекрыло день предыдущего импорта.` : "";
+  historyToggle.hidden = !collectorEnabled && !info.enabled;
+  historyToggle.dataset.enabled = String(info.enabled);
+  historyToggle.textContent = info.enabled ? "Выключить историю" : "Включить историю";
+  const errors = {
+    access_denied: "Яндекс не разрешил читать историю с текущим доступом. Лайки продолжают обновляться.",
+    provider_error: "Не удалось получить историю из Яндекс Музыки. Сохранённые записи остались.",
+    storage_error: "Не удалось сохранить новое окно. Сборщик попробует снова.",
+  };
+  const message = !collectorEnabled ? (info.enabled ? "Импорт приостановлен. Подключите фоновый сбор лайков заново." :
+    "Чтобы включить историю, сначала подключите фоновый сбор лайков.") : info.running ? "Загружаем недавнюю историю…" :
+    errors[info.error] || (info.enabled ? "Фоновый импорт включён." : "Фоновый импорт выключен.");
+  if (status.textContent !== message) status.textContent = message;
 }
 
 async function checkSyncStatus(current, updateDashboard = true) {
@@ -140,11 +185,34 @@ async function checkSyncStatus(current, updateDashboard = true) {
     element("likes-sync-status").textContent = "Не удалось получить статус синхронизации. Попробуем ещё раз.";
   }
   if (current === generation) {
-    const delay = info?.running ? 1500 : Math.min(30000, info?.intervalMillis || 30000);
+    const delay = (info?.running || info?.history?.running) ? 1500 : Math.min(30000, info?.intervalMillis || 30000);
     clearTimeout(syncStatusTimer);
     syncStatusTimer = setTimeout(() => checkSyncStatus(current), delay);
   }
   return info;
+}
+
+async function toggleHistorySync() {
+  const current = generation;
+  const enable = historyToggle.dataset.enabled !== "true";
+  historyToggle.disabled = true;
+  historyFeedback.textContent = enable ? "Включаем импорт…" : "Выключаем импорт…";
+  historyFeedback.hidden = false;
+  try {
+    await api("likes-sync/history", enable ? "PUT" : "DELETE");
+    if (current !== generation) return;
+    historyFeedback.hidden = true;
+    await checkSyncStatus(current);
+  } catch (error) {
+    if (current !== generation) return;
+    if (error.status === 401) {
+      showLogin(error.message);
+      return;
+    }
+    historyFeedback.textContent = error.status ? error.message : "Не удалось изменить сбор истории. Попробуйте ещё раз.";
+  } finally {
+    if (current === generation) historyToggle.disabled = false;
+  }
 }
 
 function rankings(target, rows, max, withShare, emptyText) {
@@ -534,6 +602,7 @@ retry.addEventListener("click", () => loadStats());
 syncRefresh.addEventListener("click", refreshLikes);
 syncEnable.addEventListener("click", startSyncLogin);
 syncDisable.addEventListener("click", disableSync);
+historyToggle.addEventListener("click", toggleHistorySync);
 element("likes-sync-cancel").addEventListener("click", () => {
   ++syncLoginAttempt;
   syncDevice.hidden = true;

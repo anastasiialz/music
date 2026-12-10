@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"time"
 )
@@ -48,6 +49,33 @@ func (a *app) stopLikesSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.collector = nil
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *app) setHistorySync(w http.ResponseWriter, r *http.Request) {
+	s, uid, _ := a.librarySession(w, r)
+	if uid == 0 {
+		return
+	}
+	if a.likesSync == nil {
+		problem(w, 503, "Фоновая синхронизация недоступна.")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token == "" || !time.Now().Before(s.expiresAt) {
+		problem(w, 401, "Войдите через Яндекс, чтобы управлять синхронизацией.")
+		return
+	}
+	err := a.likesSync.setHistoryEnabled(r.Context(), uid, r.Method == http.MethodPut)
+	if errors.Is(err, errHistoryNeedsCollector) {
+		problem(w, 409, "Сначала подключите фоновый сбор лайков.")
+		return
+	}
+	if err != nil {
+		problem(w, 500, "Не удалось изменить сбор истории. Попробуйте ещё раз.")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

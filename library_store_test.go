@@ -192,27 +192,27 @@ func TestLibraryHistoryImportSurvivesRestartAndOverlaps(t *testing.T) {
 		{key: "a", trackID: "1", playedOn: "2026-01-02"},
 		{key: "b", trackID: "1", playedOn: "2026-01-02", playedAt: exact, source: "test-source"},
 	}
-	if err := store.saveListeningHistory(t.Context(), uid, entries, first); err != nil {
+	if err := store.saveListeningHistory(t.Context(), uid, listeningWindow{records: entries}, first); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	store = openTestLibrary(t, root)
-	if err := store.saveListeningHistory(t.Context(), uid, entries[1:], second); err != nil {
+	if err := store.saveListeningHistory(t.Context(), uid, listeningWindow{records: entries[1:]}, second); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.saveListeningHistory(t.Context(), uid, entries, first); err != nil {
+	if err := store.saveListeningHistory(t.Context(), uid, listeningWindow{records: entries}, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.saveListeningHistory(t.Context(), 99, entries[:1], first); err != nil {
+	if err := store.saveListeningHistory(t.Context(), 99, listeningWindow{records: entries[:1]}, first); err != nil {
 		t.Fatal(err)
 	}
 	invalid := []listeningRecord{
 		{key: "c", trackID: "1", playedOn: "2026-01-02"},
 		{key: "d", trackID: "1", playedOn: "invalid date"},
 	}
-	if err := store.saveListeningHistory(t.Context(), uid, invalid, second.Add(time.Hour)); err == nil {
+	if err := store.saveListeningHistory(t.Context(), uid, listeningWindow{records: invalid}, second.Add(time.Hour)); err == nil {
 		t.Fatal("malformed import was accepted")
 	}
 	assertSync(t, store, uid, historySource, second)
