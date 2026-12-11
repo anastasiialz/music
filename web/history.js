@@ -58,17 +58,19 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
         feed.append(group);
       }
       const row = document.createElement("li");
-      const details = document.createElement("div");
-      details.className = "track-details";
       const link = historyTrackLink(entry);
       firstLink ??= link;
-      details.append(link);
+      const details = document.createElement("span");
+      details.className = "history-track-text";
+      details.append(link.firstElementChild);
       if (entry.artists?.length) {
         const artists = document.createElement("span");
+        artists.className = "history-track-artists";
         artists.textContent = entry.artists.join(", ");
-        link.append(artists);
+        details.append(artists);
       }
-      row.append(details);
+      link.append(historyTrackCover(entry), details);
+      row.append(link);
       if (entry.source) {
         const source = document.createElement("span");
         source.className = "history-track-source";
@@ -147,18 +149,18 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
   };
 }
 
-function historyTrackCover(leader) {
+function historyTrackCover({ coverUrl }) {
   const cover = document.createElement("span");
   cover.className = "history-cover";
   cover.setAttribute("aria-hidden", "true");
-  if (leader.coverUrl) {
+  if (coverUrl) {
     const image = document.createElement("img");
     image.alt = "";
     image.width = image.height = 44;
     image.loading = "lazy";
     image.decoding = "async";
     image.addEventListener("error", () => image.remove(), { once: true });
-    image.src = leader.coverUrl;
+    image.src = coverUrl;
     cover.append(image);
   }
   return cover;

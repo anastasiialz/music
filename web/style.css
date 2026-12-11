@@ -98,9 +98,11 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .history-day h3 { font-size: .95rem; margin: 0 0 5px; }
 .history-tracks { list-style: none; padding: 0; margin: 0; }
 .history-tracks li { display: flex; align-items: center; justify-content: space-between; gap: 2px 16px; flex-wrap: wrap; border-top: 1px solid var(--border); }
-.history-tracks .history-track-link { display: flex; flex-direction: column; justify-content: center; min-height: 44px; padding: 5px 0; text-decoration: none; }
+.history-tracks .history-track-link { display: flex; flex: 1 1 10rem; align-items: center; gap: 10px; min-height: 44px; min-width: 0; padding: 5px 0; color: inherit; text-decoration: none; }
+.history-tracks .history-track-link:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; border-radius: 6px; }
+.history-track-text { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .history-track-title { text-decoration: underline; text-decoration-color: var(--lavender); }
-.history-track-source { color: var(--muted); font-size: .875rem; }
+.history-track-source, .history-track-artists { color: var(--muted); font-size: .875rem; }
 #history-more { margin-top: 16px; }
 .rank { padding: 0; margin: 0; list-style: none; display: grid; gap: 13px; }
 .rank-row { display: flex; gap: 12px; justify-content: space-between; }
@@ -181,6 +183,7 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .history-cover::before { content: ""; position: absolute; inset: 22%; border-radius: 50%; background: radial-gradient(circle, #2d2638 0 16%, var(--muted) 18% 30%, #75688a 32% 64%, #a492ba 66% 73%, #75688a 75%); }
 .history-cover img { position: relative; display: block; width: 100%; height: 100%; object-fit: cover; }
 .history-selection .history-cover { width: 52px; height: 52px; }
+.history-tracks .history-cover { width: 36px; height: 36px; border-radius: 6px; }
 .year-detail { margin-top: 16px; }
 .year-detail-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .year-detail-heading #year-title, .year-detail-heading .note { margin: 0; }

@@ -44,7 +44,9 @@ func TestHistoryPageRequiresSessionAndKeepsAccountBoundaries(t *testing.T) {
 		}
 		switch ids := r.Form.Get("track-ids"); ids {
 		case "10,20":
-			return upstreamResult(200, `{"result":[{"id":10,"title":"  A track  ","artists":[{"name":"A band"},{"name":"A band"}]}]}`)
+			return upstreamResult(200, `{"result":[{"id":10,"title":"  A track  ",
+				"albums":[{"coverUri":"avatars.yandex.net/get-music-content/1/album/%%"}],
+				"artists":[{"name":"A band"},{"name":"A band"}]}]}`)
 		case "20,30", "99":
 			return upstreamResult(503, "")
 		default:
@@ -93,12 +95,13 @@ func TestHistoryPageRequiresSessionAndKeepsAccountBoundaries(t *testing.T) {
 	}
 	for _, entry := range first.Entries[:historyPageSize-1] {
 		if entry.ID != "10" || entry.Day != newer || entry.Source != "playlist" ||
-			entry.Title != "A track" || strings.Join(entry.Artists, ",") != "A band" {
+			entry.Title != "A track" || strings.Join(entry.Artists, ",") != "A band" ||
+			entry.CoverURL != "https://avatars.yandex.net/get-music-content/1/album/200x200" {
 			t.Fatalf("unexpected catalog entry: %+v", entry)
 		}
 	}
 	last := first.Entries[historyPageSize-1]
-	if last.ID != "20" || last.Title != "" || last.Source != "wave" {
+	if last.ID != "20" || last.Title != "" || last.Source != "wave" || last.CoverURL != "" {
 		t.Fatalf("a track missing from the catalog must be retained: %+v", last)
 	}
 	more := call("first", "?before="+url.QueryEscape(first.NextCursor), 200)
