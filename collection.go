@@ -20,6 +20,7 @@ type collectionFacts struct {
 
 type collectionCard struct {
 	collectionFacts
+	Version  string        `json:"version,omitempty"`
 	Artists  []savedArtist `json:"artists,omitempty"`
 	Uploaded bool          `json:"uploaded,omitempty"`
 }
@@ -30,6 +31,7 @@ func projectCollectionCard(item track) collectionCard {
 			Title: strings.TrimSpace(item.Title), Album: collectionAlbum(item.Albums),
 			CoverURL: item.coverURL(), ReleaseYear: trackReleaseYear(item),
 		},
+		Version:  strings.TrimSpace(item.Version),
 		Artists:  trackArtistCredits(item.Artists),
 		Uploaded: item.Source == "UGC",
 	}
@@ -63,6 +65,9 @@ func (card collectionCard) withSaved(saved collectionCard) (collectionCard, []st
 	card.Album = withSavedField(card.Album, saved.Album, "album", &fields)
 	card.CoverURL = withSavedField(card.CoverURL, saved.CoverURL, "cover", &fields)
 	card.ReleaseYear = withSavedField(card.ReleaseYear, saved.ReleaseYear, "year", &fields)
+	if card.Version == "" {
+		card.Version = saved.Version
+	}
 	card.Uploaded = card.Uploaded || saved.Uploaded
 	return card, fields
 }

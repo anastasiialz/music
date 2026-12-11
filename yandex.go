@@ -261,6 +261,7 @@ type trackAlbum struct {
 type track struct {
 	Available  *bool        `json:"available,omitempty"`
 	Title      string       `json:"title"`
+	Version    string       `json:"version,omitempty"`
 	CoverURI   string       `json:"coverUri,omitempty"`
 	DurationMS int          `json:"durationMs"`
 	ID         catalogID    `json:"id"`

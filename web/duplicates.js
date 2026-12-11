@@ -1,45 +1,17 @@
 "use strict";
 
-function duplicateLocationLink(name, href) {
-  const link = document.createElement("a");
-  link.textContent = name;
-  link.href = href;
-  link.target = "_blank";
-  link.rel = "noopener";
-  return link;
-}
-
 function renderDuplicateTrack(track) {
   const row = document.createElement("li");
+  row.append(collectionTrackLink(track));
   const details = document.createElement("div");
-  details.className = "duplicate-track-details";
-  const tags = [];
-  if (track.uploaded) tags.push("Личная загрузка");
-  if (track.album?.name) tags.push(track.album.name);
-  if (track.releaseYear) tags.push(String(track.releaseYear));
-  if (track.library === "liked") tags.push("В «Мне нравится»");
-  if (track.library === "archive") tags.push("В архиве");
-  details.textContent = tags.join(" · ") || "Трек";
-  if (!track.uploaded && /^[1-9]\d*$/.test(track.id)) {
-    details.append(" ", duplicateLocationLink("Открыть трек", "https://music.yandex.ru/track/" + track.id));
+  details.className = "history-track-meta";
+  const version = track.version && !track.title.toLowerCase().includes(track.version.toLowerCase()) ? track.version : "";
+  const metadata = [version, track.album?.name, track.releaseYear, track.uploaded && "Личная загрузка"].filter(Boolean);
+  if (metadata.length) {
+    details.textContent = metadata.join(" · ");
+    row.append(details);
   }
-  row.append(details);
-  if (track.playlists?.length) row.append(renderDuplicatePlaylists(track.playlists));
   return row;
-}
-
-function renderDuplicatePlaylists(playlists) {
-  const list = document.createElement("ul");
-  list.className = "duplicate-playlists";
-  list.setAttribute("aria-label", "Плейлисты");
-  for (const place of playlists) {
-    const row = document.createElement("li");
-    const name = place.title || "Плейлист";
-    row.append(duplicateLocationLink(name, place.url));
-    if (place.count > 1) row.append(" ×" + place.count);
-    list.append(row);
-  }
-  return list;
 }
 
 function renderDuplicateGroup(group) {
@@ -49,7 +21,7 @@ function renderDuplicateGroup(group) {
   title.textContent = group.title;
   const artists = document.createElement("p");
   artists.className = "history-track-meta";
-  artists.textContent = group.artists.map(({ name }) => name).join(", ");
+  artists.textContent = group.artist;
   const tracks = document.createElement("ul");
   tracks.className = "duplicate-versions";
   tracks.append(...group.tracks.map(renderDuplicateTrack));
@@ -70,13 +42,12 @@ function createDuplicateTracks({ load, onUnauthorized }) {
     const controller = new AbortController();
     request = controller;
     reload.disabled = true;
-    status.textContent = "Ищем совпадения в коллекции и плейлистах…";
+    status.textContent = "Ищем разные версии треков в «Мне нравится»…";
     try {
       const data = await load(controller.signal);
       if (controller.signal.aborted) return;
       list.replaceChildren(...data.groups.map(renderDuplicateGroup));
-      const result = data.groups.length ? "Групп дублей — " + count.format(data.groups.length) + "." : "Совпадений нет.";
-      status.textContent = data.playlistsComplete ? result : result + " Часть плейлистов недоступна.";
+      status.textContent = data.groups.length ? "Групп дублей — " + count.format(data.groups.length) + "." : "Совпадений нет.";
       loaded = true;
     } catch (error) {
       if (controller.signal.aborted) return;

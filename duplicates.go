@@ -4,39 +4,28 @@ import (
 	"cmp"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 )
 
-type playlistPlacement struct {
-	Title string `json:"title"`
-	URL   string `json:"url"`
-	Count int    `json:"count"`
-}
-
 type duplicateTrack struct {
-	ID          string              `json:"id"`
-	Album       savedArtist         `json:"album,omitzero"`
-	ReleaseYear int                 `json:"releaseYear,omitempty"`
-	Uploaded    bool                `json:"uploaded,omitempty"`
-	Library     string              `json:"library,omitempty"`
-	Playlists   []playlistPlacement `json:"playlists,omitempty"`
+	ID          string      `json:"id"`
+	Title       string      `json:"title"`
+	Version     string      `json:"version,omitempty"`
+	Album       savedArtist `json:"album,omitzero"`
+	ReleaseYear int         `json:"releaseYear,omitempty"`
+	Uploaded    bool        `json:"uploaded,omitempty"`
 }
 
 type duplicateGroup struct {
-	Title   string           `json:"title"`
-	Artists []savedArtist    `json:"artists"`
-	Tracks  []duplicateTrack `json:"tracks"`
-}
-
-type trackLocations struct {
-	card      collectionCard
-	library   string
-	playlists []playlistPlacement
+	Title  string           `json:"title"`
+	Artist string           `json:"artist"`
+	Tracks []duplicateTrack `json:"tracks"`
 }
 
 func (a *app) collectionDuplicates(w http.ResponseWriter, r *http.Request) {
-	s, uid, token := a.librarySession(w, r)
+	_, uid, _ := a.librarySession(w, r)
 	if uid == 0 {
 		return
 	}
@@ -45,102 +34,71 @@ func (a *app) collectionDuplicates(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusInternalServerError, "Не удалось прочитать сохранённые треки.")
 		return
 	}
-	playlists, complete := a.yandex.userPlaylists(r.Context(), uid, token)
 	respond(w, http.StatusOK, struct {
-		Groups   []duplicateGroup `json:"groups"`
-		Complete bool             `json:"playlistsComplete"`
-	}{findDuplicates(entries, playlists, playlistOwner(s, uid)), complete})
+		Groups []duplicateGroup `json:"groups"`
+	}{findDuplicates(entries)})
 }
 
-func findDuplicates(entries []collectionRow, playlists []userPlaylist, owner string) []duplicateGroup {
-	tracks := make(map[string]trackLocations, len(entries))
-	for _, entry := range entries {
-		name := "archive"
-		if entry.Liked {
-			name = "liked"
-		}
-		tracks[entry.ID] = trackLocations{card: entry.collectionCard, library: name}
-	}
-	for _, playlist := range playlists {
-		addPlaylistLocations(tracks, playlist, owner)
-	}
-	return duplicateGroups(tracks)
-}
+type duplicateKey struct{ title, artist string }
 
-func addPlaylistLocations(tracks map[string]trackLocations, playlist userPlaylist, owner string) {
-	location := playlistPlacement{Title: playlist.Title, URL: yandexPlaylistURL(owner, playlist.Kind), Count: 1}
-	for _, slot := range playlist.Tracks {
-		item := slot.card()
-		id := string(item.ID)
-		if id == "" {
-			continue
-		}
-		entry := tracks[id]
-		entry.card, _ = entry.card.withSaved(projectCollectionCard(item))
-		if last := len(entry.playlists) - 1; last >= 0 && entry.playlists[last].URL == location.URL {
-			entry.playlists[last].Count++
-		} else {
-			entry.playlists = append(entry.playlists, location)
-		}
-		tracks[id] = entry
-	}
-}
-
-type duplicateKey struct{ title, artists string }
-
-func duplicateIdentity(card collectionCard) duplicateKey {
-	names := make([]string, 0, len(card.Artists))
-	for _, artist := range card.Artists {
-		if name := normalizeDuplicateText(artist.Name); name != "" {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return duplicateKey{normalizeDuplicateText(card.Title), strings.Join(slices.Compact(names), "\x00")}
-}
-
-func normalizeDuplicateText(s string) string {
-	return strings.ToLower(strings.Join(strings.Fields(s), " "))
-}
-
-func duplicateGroups(tracks map[string]trackLocations) []duplicateGroup {
+func findDuplicates(entries []collectionRow) []duplicateGroup {
 	groups := make(map[duplicateKey]duplicateGroup)
-	for _, id := range slices.Sorted(maps.Keys(tracks)) {
-		entry := tracks[id]
-		key := duplicateIdentity(entry.card)
-		if key.title == "" || key.artists == "" {
+	for _, entry := range entries {
+		if !entry.Liked || entry.Title == "" || len(entry.Artists) == 0 {
 			continue
 		}
+		title := duplicateBaseTitle(entry.Title)
+		// Remixes can add a guest or remixer to the original lead credit.
+		artist := entry.Artists[0].Name
+		key := duplicateKey{normalizeDuplicateText(title), normalizeDuplicateText(artist)}
 		group := groups[key]
-		if len(group.Tracks) == 0 {
-			group.Title, group.Artists = entry.card.Title, entry.card.Artists
-		}
+		group.Title, group.Artist = title, artist
 		group.Tracks = append(group.Tracks, duplicateTrack{
-			ID: id, Album: entry.card.Album, ReleaseYear: entry.card.ReleaseYear,
-			Uploaded: entry.card.Uploaded, Library: entry.library, Playlists: entry.playlists,
+			ID: entry.ID, Title: entry.Title, Version: entry.Version, Album: entry.Album,
+			ReleaseYear: entry.ReleaseYear, Uploaded: entry.Uploaded,
 		})
 		groups[key] = group
 	}
-	duplicates := []duplicateGroup{}
+	return sortedDuplicates(groups)
+}
+
+func sortedDuplicates(groups map[duplicateKey]duplicateGroup) []duplicateGroup {
 	keys := slices.SortedFunc(maps.Keys(groups), func(a, b duplicateKey) int {
-		return cmp.Or(cmp.Compare(a.title, b.title), cmp.Compare(a.artists, b.artists))
+		return cmp.Or(cmp.Compare(a.title, b.title), cmp.Compare(a.artist, b.artist))
 	})
+	duplicates := []duplicateGroup{}
 	for _, key := range keys {
 		group := groups[key]
-		if repeatedTrack(group.Tracks) {
+		if len(group.Tracks) > 1 {
 			duplicates = append(duplicates, group)
 		}
 	}
 	return duplicates
 }
 
-func repeatedTrack(versions []duplicateTrack) bool {
-	if len(versions) > 1 {
-		return true
+func normalizeDuplicateText(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+var (
+	versionSuffix = regexp.MustCompile(`^(.+)(?:\(([^()]*)\)|\[([^\[\]]*)\]| [-–—] ([^()\[\]]+))$`)
+	versionMarker = regexp.MustCompile(`(?i)(^|[^\pL\pN])(remix(?:ed)?|remaster(?:ed)?|re-?recorded|reissue|ремикс|ремастер(?:инг)?)([^\pL\pN]|$)`)
+	versionEnding = regexp.MustCompile(`(?i)(^|[^\pL\pN])(edit|mix|version|acoustic|instrumental|demo|stereo|mono|live|версия|эдит|микс|акустика|демо)( [0-9]{4})?$`)
+)
+
+// Only strip a recognized version label at the end of the title. A subtitle
+// such as "(Part II)" is part of the song title.
+func duplicateBaseTitle(title string) string {
+	title = strings.Join(strings.Fields(title), " ")
+	for {
+		parts := versionSuffix.FindStringSubmatch(title)
+		if parts == nil {
+			return title
+		}
+		label := strings.TrimSpace(cmp.Or(parts[2], parts[3], parts[4]))
+		if !versionMarker.MatchString(label) && !versionEnding.MatchString(label) {
+			return title
+		}
+		title = strings.TrimSpace(parts[1])
 	}
-	placements := 0
-	for _, placement := range versions[0].Playlists {
-		placements += placement.Count
-	}
-	return placements > 1
 }

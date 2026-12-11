@@ -8,10 +8,76 @@ import (
 	"time"
 )
 
-func TestCollectionDuplicatesAndUploadLocation(t *testing.T) {
+func TestCollectionFindsVersionsOnlyAmongCurrentLikes(t *testing.T) {
+	const path = "/api/collection/duplicates"
+	store := openTestLibrary(t, t.TempDir())
+	now := time.Now()
+	if err := store.saveLikes(t.Context(), librarySnapshot{
+		accountUID: 42, saved: map[string]bool{"99": true},
+		tracks: []track{{ID: "99", Title: "Night Run", Artists: []artist{{Name: "Sample Artist"}}}},
+	}, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	tracks := []track{
+		{ID: "101", Title: "Night Run", Artists: []artist{{Name: "Sample Artist"}}, Albums: []trackAlbum{{ID: "20", Title: "Original release"}}},
+		{ID: "102", Title: " night  run (2024 Remaster)", Artists: []artist{{Name: "SAMPLE ARTIST"}}, Albums: []trackAlbum{{ID: "21", Title: "Reissue"}}},
+		{ID: "103", Title: "Night Run - DJ Example Remix", Artists: []artist{{Name: "Sample Artist"}, {Name: "DJ Example"}}},
+		{ID: "104", Title: "Night Run [Radio Edit]", Version: "Radio Edit", Artists: []artist{{Name: "Sample Artist"}}},
+		{ID: "105", Title: "Night Run", Artists: []artist{{Name: "Another Artist"}}},
+		{ID: "106", Title: "Night Run (Part II)", Artists: []artist{{Name: "Sample Artist"}}},
+		{ID: "107", Title: "Night Run"},
+	}
+	snapshot := librarySnapshot{accountUID: 42, saved: make(map[string]bool), tracks: tracks}
+	for _, item := range tracks {
+		snapshot.saved[string(item.ID)] = true
+	}
+	const upload = "7173de11-4491-4ede-b5f6-07f2df088bd8"
+	snapshot.saved[upload] = true
+	snapshot.uploadedTracks = []track{{ID: upload, Title: "Night Run", Source: "UGC", Artists: []artist{{Name: "Sample Artist"}}}}
+	if err := store.saveLikes(t.Context(), snapshot, now); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{libraryStore: store, sessions: map[string]*loginSession{
+		"owner": {uid: 42, token: "synthetic-token", expiresAt: now.Add(time.Hour)},
+	}, yandex: mockYandex(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("duplicates in saved likes should require no request to %s", r.URL.Path)
+		return upstreamResult(503, "")
+	})}
+	call := collectionRequester(t, a)
+	call("GET", path, "", 401)
+	var body struct {
+		Groups []struct {
+			Title  string
+			Tracks []struct {
+				ID, Title, Version string
+				Uploaded           bool
+				Album              savedArtist
+			}
+		}
+	}
+	if err := json.Unmarshal(call("GET", path, "owner", 200), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Groups) != 1 || body.Groups[0].Title != "Night Run" || len(body.Groups[0].Tracks) != 5 {
+		t.Fatalf("want one group of five current versions: %+v", body)
+	}
+	for i, item := range body.Groups[0].Tracks[:4] {
+		want := tracks[i]
+		if item.ID != string(want.ID) || item.Title == "" {
+			t.Fatalf("version %d: %+v", i, item)
+		}
+	}
+	if body.Groups[0].Tracks[1].Album.Name != "Reissue" || body.Groups[0].Tracks[2].Title != "Night Run - DJ Example Remix" {
+		t.Fatalf("expected the labels of the individual versions: %+v", body)
+	}
+	if edit, personal := body.Groups[0].Tracks[3], body.Groups[0].Tracks[4]; edit.Version != "Radio Edit" || personal.ID != upload || !personal.Uploaded {
+		t.Fatalf("expected the radio edit and personal copy: %+v, %+v", edit, personal)
+	}
+}
+
+func TestCollectionUploadLocation(t *testing.T) {
 	const upload = "7173de11-4491-4ede-b5f6-07f2df088bd8"
 	const archived = "78b7ee81-694d-41a6-a8f0-e52d1e92eb4e"
-	const path = "/api/collection/duplicates"
 	store := openTestLibrary(t, t.TempDir())
 	snapshot := librarySnapshot{
 		accountUID: 42, saved: map[string]bool{"101": true, upload: true},
@@ -56,48 +122,11 @@ func TestCollectionDuplicatesAndUploadLocation(t *testing.T) {
 		}
 	})}
 	call := collectionRequester(t, a)
-	call("GET", path, "", 401)
-	var body struct {
-		PlaylistsComplete bool
-		Groups            []struct {
-			Title  string
-			Tracks []struct {
-				ID        string
-				Playlists []struct {
-					Title string
-					URL   string
-					Count int
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal(call("GET", path, "owner", 200), &body); err != nil {
-		t.Fatal(err)
-	}
-	if !body.PlaylistsComplete || len(body.Groups) != 2 || body.Groups[0].Title != "Night Run" ||
-		len(body.Groups[0].Tracks) != 2 || len(body.Groups[1].Tracks) != 1 {
-		t.Fatalf("want two versions of one song and a repeated playlist track: %+v", body)
-	}
-	repeated := body.Groups[1].Tracks[0]
-	if repeated.ID != "103" || len(repeated.Playlists) != 2 || repeated.Playlists[1].Title != "Uploads" ||
-		repeated.Playlists[0].Count != 2 || repeated.Playlists[1].Count != 2 {
-		t.Fatalf("wrong playlist counts: %+v", repeated)
-	}
-	locations := map[string]string{}
-	for _, item := range body.Groups[0].Tracks {
-		if len(item.Playlists) == 1 {
-			locations[item.ID] = item.Playlists[0].URL
-		}
-	}
-	if locations[upload] != "https://music.yandex.ru/users/test-user/playlists/1001" ||
-		locations["101"] != "https://music.yandex.ru/users/test-user/playlists/1002" {
-		t.Fatalf("wrong playlist destinations: %v", locations)
-	}
 	r := httptest.NewRequest("GET", "/api/collection/uploads/"+upload, nil)
 	r.AddCookie(&http.Cookie{Name: cookieName, Value: "owner"})
 	w := httptest.NewRecorder()
 	a.handler().ServeHTTP(w, r)
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != locations[upload] {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "https://music.yandex.ru/users/test-user/playlists/1001" {
 		t.Fatalf("upload link: HTTP %d, Location %q", w.Code, w.Header().Get("Location"))
 	}
 	call("GET", "/api/collection/uploads/101", "owner", 404)
@@ -105,12 +134,6 @@ func TestCollectionDuplicatesAndUploadLocation(t *testing.T) {
 	call("GET", "/api/collection/uploads/"+archived, "owner", 404)
 	playlistsOffline = true
 	call("GET", "/api/collection/uploads/"+archived, "owner", 502)
-	if err := json.Unmarshal(call("GET", path, "owner", 200), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body.PlaylistsComplete || len(body.Groups) != 1 {
-		t.Fatalf("want saved duplicates when playlists are offline: %+v", body)
-	}
 	w = httptest.NewRecorder()
 	a.handler().ServeHTTP(w, r)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "https://music.yandex.ru/users/test-user/playlists/3" {
