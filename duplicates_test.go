@@ -40,7 +40,7 @@ func TestCollectionDuplicatesAndUploadLocation(t *testing.T) {
 			if playlistsOffline {
 				return upstreamResult(503, "")
 			}
-			return upstreamResult(200, `{"result":[{"kind":0},{"kind":3},{"kind":1001,"title":"Uploads"},{"kind":1002,"title":"Another playlist"}]}`)
+			return upstreamResult(200, `{"result":[{"kind":0},{"kind":3},{"kind":1002,"title":"Another playlist"},{"kind":1001,"title":"Uploads"}]}`)
 		case "/users/42/playlists/1001":
 			return upstreamResult(200, `{"result":{"kind":1001,"trackCount":4,
 				"tracks":[{"id":"`+upload+`","track":{"id":"`+upload+`","title":"Night Run","ugcArtistName":"Sample Artist","trackSource":"UGC"}},
@@ -79,7 +79,7 @@ func TestCollectionDuplicatesAndUploadLocation(t *testing.T) {
 		t.Fatalf("want two versions of one song and a repeated playlist track: %+v", body)
 	}
 	repeated := body.Groups[1].Tracks[0]
-	if repeated.ID != "103" || len(repeated.Playlists) != 2 || repeated.Playlists[0].Title != "Uploads" ||
+	if repeated.ID != "103" || len(repeated.Playlists) != 2 || repeated.Playlists[1].Title != "Uploads" ||
 		repeated.Playlists[0].Count != 2 || repeated.Playlists[1].Count != 2 {
 		t.Fatalf("wrong playlist counts: %+v", repeated)
 	}
@@ -122,8 +122,8 @@ func TestUserPlaylistsReportPartialData(t *testing.T) {
 	y := mockYandex(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
 		case "/users/42/playlists/list":
-			return upstreamResult(200, `{"result":[{"kind":1001},{"kind":1002},{"kind":1003}]}`)
-		case "/users/42/playlists/1001":
+			return upstreamResult(200, `{"result":[{"kind":1},{"kind":1002},{"kind":1003}]}`)
+		case "/users/42/playlists/1":
 			return upstreamResult(200, `{"result":{"title":"Available","trackCount":1,"tracks":[{"id":101}]}}`)
 		case "/users/42/playlists/1002":
 			return upstreamResult(200, `{"result":{"trackCount":2,"tracks":[{"id":102}]}}`)
@@ -132,7 +132,16 @@ func TestUserPlaylistsReportPartialData(t *testing.T) {
 		}
 	})
 	playlists, complete := y.userPlaylists(t.Context(), 42, "synthetic-token")
-	if complete || len(playlists) != 1 || playlists[0].Kind != 1001 {
+	if complete || len(playlists) != 1 || playlists[0].Kind != 1 {
 		t.Fatalf("want only the complete playlist with a partial-data flag: %v, %t", playlists, complete)
+	}
+}
+
+func TestUserPlaylistsTreatNullListAsIncomplete(t *testing.T) {
+	y := mockYandex(func(r *http.Request) (*http.Response, error) {
+		return upstreamResult(200, `{"result":null}`)
+	})
+	if playlists, complete := y.userPlaylists(t.Context(), 42, "synthetic-token"); complete || len(playlists) != 0 {
+		t.Fatalf("want no confirmed playlists for a null catalog reply: %v, %t", playlists, complete)
 	}
 }
