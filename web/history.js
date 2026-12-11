@@ -1,5 +1,19 @@
 "use strict";
 
+const historyAILabels = new Map([
+  ["Трек полностью создан с использованием ИИ", "Создан с ИИ"],
+  ["Трек частично создан с использованием ИИ", "Частично ИИ"],
+  ["Возможно, трек создан с использованием ИИ", "Возможно, ИИ"],
+]);
+
+function historyAIBadge(label, caption = historyAILabels.get(label) || label) {
+  const badge = document.createElement("span");
+  badge.className = "history-track-ai";
+  badge.textContent = caption;
+  badge.title = label;
+  return badge;
+}
+
 function historyTrackLink({ id, title }) {
   const link = document.createElement("a");
   link.className = "history-track-link";
@@ -24,11 +38,6 @@ function createListeningHistory({ loadPage, loadAIUsage, onUnauthorized }) {
     ["track", "Трек"],
     ["wave", "Моя волна"],
   ]);
-  const aiLabels = new Map([
-    ["Трек полностью создан с использованием ИИ", "Создан с ИИ"],
-    ["Трек частично создан с использованием ИИ", "Частично ИИ"],
-    ["Возможно, трек создан с использованием ИИ", "Возможно, ИИ"],
-  ]);
   const aiLookups = new Map();
   let aiController = new AbortController();
   const aiObserver = new IntersectionObserver((entries) => {
@@ -45,11 +54,7 @@ function createListeningHistory({ loadPage, loadAIUsage, onUnauthorized }) {
       }
       result.then(({ label }) => {
         if (!label || !target.isConnected) return;
-        const badge = document.createElement("span");
-        badge.className = "history-track-ai";
-        badge.textContent = aiLabels.get(label) || label;
-        badge.title = label;
-        target.append(badge);
+        target.append(historyAIBadge(label));
       }, () => {
         if (aiLookups.get(id) === result) aiLookups.delete(id);
       });

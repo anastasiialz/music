@@ -27,8 +27,11 @@ var librarySchemaV3 string
 //go:embed migrations/004_track_identities.sql
 var librarySchemaV4 string
 
+//go:embed migrations/005_collection.sql
+var librarySchemaV5 string
+
 // The index plus one is the on-disk schema version. Append new migrations.
-var libraryMigrations = []string{librarySchemaV1, librarySchemaV2, librarySchemaV3, librarySchemaV4}
+var libraryMigrations = []string{librarySchemaV1, librarySchemaV2, librarySchemaV3, librarySchemaV4, librarySchemaV5}
 
 type libraryStore struct {
 	db               *sql.DB
@@ -158,6 +161,20 @@ type libraryCatalog struct {
 	Genres map[string]string `json:"genres"`
 }
 
+func readLibraryCatalog(ctx context.Context, db libraryReader, uid int64) (libraryCatalog, bool, error) {
+	var catalog libraryCatalog
+	var data []byte
+	err := db.QueryRowContext(ctx, `SELECT data FROM library_catalog WHERE account_uid = ?`, uid).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog, false, nil
+	}
+	if err != nil {
+		return catalog, false, err
+	}
+	err = json.Unmarshal(data, &catalog)
+	return catalog, true, err
+}
+
 // savedLibrary reads likes and metadata from the same committed snapshot.
 // An old database can have likes but no cached catalog until the next import.
 func (s *libraryStore) savedLibrary(ctx context.Context, uid int64) (librarySnapshot, bool, error) {
@@ -174,9 +191,8 @@ func (s *libraryStore) savedLibrary(ctx context.Context, uid int64) (librarySnap
 	if err != nil {
 		return librarySnapshot{}, false, err
 	}
-	var data []byte
-	err = tx.QueryRowContext(ctx, `SELECT data FROM library_catalog WHERE account_uid = ?`, uid).Scan(&data)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	catalog, found, err := readLibraryCatalog(ctx, tx, uid)
+	if err != nil {
 		return librarySnapshot{}, false, err
 	}
 	identities, err := readTrackIdentities(ctx, tx, `SELECT i.track_id, i.title, i.artists
@@ -188,12 +204,10 @@ func (s *libraryStore) savedLibrary(ctx context.Context, uid int64) (librarySnap
 	if err := tx.Commit(); err != nil {
 		return librarySnapshot{}, false, err
 	}
-	var catalog libraryCatalog
-	if len(data) != 0 {
-		if err := json.Unmarshal(data, &catalog); err != nil {
-			return librarySnapshot{}, false, err
-		}
-	}
+	return catalog.snapshot(uid, likes, identities), found, nil
+}
+
+func (catalog libraryCatalog) snapshot(uid int64, likes map[string]time.Time, identities map[string]track) librarySnapshot {
 	for i, item := range catalog.Tracks {
 		id := string(item.ID)
 		catalog.Tracks[i] = item.withSavedIdentity(identities[id])
@@ -211,7 +225,29 @@ func (s *libraryStore) savedLibrary(ctx context.Context, uid int64) (librarySnap
 		}
 	}
 	snapshot.stats = summarize(snapshot.tracks, snapshot.saved, snapshot.genreLabels)
-	return snapshot, len(data) != 0, nil
+	return snapshot
+}
+
+// Keep the dashboard's saved metadata when a catalog batch fails, without
+// recording it as a fresh catalog observation in the track list.
+func dashboardCatalog(ctx context.Context, tx *sql.Tx, snapshot librarySnapshot) (libraryCatalog, error) {
+	catalog := libraryCatalog{Tracks: snapshot.tracks, Genres: snapshot.genreLabels}
+	if len(snapshot.failedCatalog) == 0 {
+		return catalog, nil
+	}
+	previous, _, err := readLibraryCatalog(ctx, tx, snapshot.accountUID)
+	if err != nil {
+		return catalog, err
+	}
+	if catalog.Genres == nil {
+		catalog.Genres = previous.Genres
+	}
+	for _, item := range previous.Tracks {
+		if snapshot.failedCatalog[string(item.ID)] {
+			catalog.Tracks = append(catalog.Tracks, item)
+		}
+	}
+	return catalog, nil
 }
 
 // saveLikes only accepts complete snapshots. An empty snapshot is meaningful,
@@ -220,10 +256,6 @@ func (s *libraryStore) saveLikes(ctx context.Context, snapshot librarySnapshot, 
 	uid := snapshot.accountUID
 	if uid <= 0 || snapshot.saved == nil || observedAt.IsZero() {
 		return errors.New("invalid likes snapshot")
-	}
-	catalog, err := json.Marshal(libraryCatalog{Tracks: snapshot.tracks, Genres: snapshot.genreLabels})
-	if err != nil {
-		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -240,39 +272,13 @@ func (s *libraryStore) saveLikes(ctx context.Context, snapshot librarySnapshot, 
 	if err := writeTrackIdentities(ctx, tx, snapshot.tracks, observedAt); err != nil {
 		return err
 	}
-	active, err := loadActiveLikes(ctx, tx, uid)
-	if err != nil {
+	if err := writeLikeEvents(ctx, tx, snapshot, previous, observedAt); err != nil {
 		return err
 	}
-	const insertEvent = `INSERT INTO library_like_events
-		(account_uid, track_id, kind, observed_at_ns, occurred_at_ns, previous_sync_at_ns) VALUES (?, ?, ?, ?, ?, ?)`
-	for id := range snapshot.saved {
-		oldDate, alreadyLiked := active[id]
-		addedAt := snapshot.likedAt[id]
-		if !alreadyLiked || (!addedAt.IsZero() && !addedAt.Equal(oldDate)) {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO library_likes (account_uid, track_id, is_liked, added_at_ns)
-				VALUES (?, ?, 1, ?) ON CONFLICT (account_uid, track_id) DO UPDATE SET is_liked = 1, added_at_ns = excluded.added_at_ns`,
-				uid, id, sqliteTime(addedAt)); err != nil {
-				return err
-			}
-		}
-		if !alreadyLiked {
-			if _, err := tx.ExecContext(ctx, insertEvent, uid, id, "added", observedAt.UnixNano(), sqliteTime(addedAt), nil); err != nil {
-				return err
-			}
-		}
-		delete(active, id)
+	if err := writeCollectionCards(ctx, tx, uid, snapshot.tracks, snapshot.removedTracks, observedAt); err != nil {
+		return err
 	}
-	for id := range active {
-		if _, err := tx.ExecContext(ctx, `UPDATE library_likes SET is_liked = 0 WHERE account_uid = ? AND track_id = ?`, uid, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, insertEvent, uid, id, "removed", observedAt.UnixNano(), nil, previous.UnixNano()); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO library_catalog (account_uid, data) VALUES (?, ?)
-		ON CONFLICT (account_uid) DO UPDATE SET data = excluded.data`, uid, catalog); err != nil {
+	if err := writeDashboardCatalog(ctx, tx, snapshot); err != nil {
 		return err
 	}
 	if err := updateLibrarySync(ctx, tx, uid, likesSource, observedAt); err != nil {
@@ -283,6 +289,62 @@ func (s *libraryStore) saveLikes(ctx context.Context, snapshot librarySnapshot, 
 	}
 	s.scheduleIdentityBackfill()
 	return nil
+}
+
+const insertLikeEvent = `INSERT INTO library_like_events
+	(account_uid, track_id, kind, observed_at_ns, occurred_at_ns, previous_sync_at_ns) VALUES (?, ?, ?, ?, ?, ?)`
+
+func writeLikeEvents(ctx context.Context, tx *sql.Tx, snapshot librarySnapshot, previous, observedAt time.Time) error {
+	uid := snapshot.accountUID
+	active, err := loadActiveLikes(ctx, tx, uid)
+	if err != nil {
+		return err
+	}
+	for id := range snapshot.saved {
+		oldDate, alreadyLiked := active[id]
+		if err := recordLike(ctx, tx, uid, id, alreadyLiked, oldDate, snapshot.likedAt[id], observedAt); err != nil {
+			return err
+		}
+		delete(active, id)
+	}
+	for id := range active {
+		if _, err := tx.ExecContext(ctx, `UPDATE library_likes SET is_liked = 0 WHERE account_uid = ? AND track_id = ?`, uid, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, insertLikeEvent, uid, id, "removed", observedAt.UnixNano(), nil, previous.UnixNano()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func recordLike(ctx context.Context, tx *sql.Tx, uid int64, id string, alreadyLiked bool, oldDate, addedAt, observedAt time.Time) error {
+	if !alreadyLiked || (!addedAt.IsZero() && !addedAt.Equal(oldDate)) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO library_likes (account_uid, track_id, is_liked, added_at_ns)
+			VALUES (?, ?, 1, ?) ON CONFLICT (account_uid, track_id) DO UPDATE SET is_liked = 1, added_at_ns = excluded.added_at_ns`,
+			uid, id, sqliteTime(addedAt)); err != nil {
+			return err
+		}
+	}
+	if !alreadyLiked {
+		_, err := tx.ExecContext(ctx, insertLikeEvent, uid, id, "added", observedAt.UnixNano(), sqliteTime(addedAt), nil)
+		return err
+	}
+	return nil
+}
+
+func writeDashboardCatalog(ctx context.Context, tx *sql.Tx, snapshot librarySnapshot) error {
+	catalog, err := dashboardCatalog(ctx, tx, snapshot)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(catalog)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO library_catalog (account_uid, data) VALUES (?, ?)
+		ON CONFLICT (account_uid) DO UPDATE SET data = excluded.data`, snapshot.accountUID, data)
+	return err
 }
 
 type listeningRecord struct {

@@ -267,7 +267,7 @@ func (s *likesSync) collect(ctx context.Context, uid int64, credential likesCred
 			err = errUnauthorized
 		} else {
 			fetch, cancel := context.WithTimeout(ctx, likesSyncTimeout)
-			snapshot, err = s.yandex.library(fetch, credential.Token, uid)
+			snapshot, err = s.store.fetchLikes(fetch, s.yandex, credential.Token, uid)
 			cancel()
 		}
 		if !s.finish(ctx, uid, worker, snapshot, observedAt, err) {

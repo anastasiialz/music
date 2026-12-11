@@ -327,7 +327,7 @@ func (a *app) stats(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), likesSyncTimeout)
 		defer cancel()
 		observedAt := time.Now()
-		library, err := a.yandex.library(ctx, token, uid)
+		library, err := a.libraryStore.fetchLikes(ctx, a.yandex, token, uid)
 		switch {
 		case errors.Is(err, errUnauthorized):
 			problem(w, 403, "Яндекс больше не разрешает обновлять коллекцию. Чтобы обновить её вручную, войдите заново.")
@@ -336,7 +336,7 @@ func (a *app) stats(w http.ResponseWriter, r *http.Request) {
 			problem(w, 502, "Яндекс Музыка не вернула полный список. Сохранённая коллекция не изменилась.")
 			return
 		}
-		if err := a.libraryStore.saveLikes(ctx, library, observedAt); err != nil {
+		if err := a.libraryStore.saveLikes(r.Context(), library, observedAt); err != nil {
 			log.Printf("Cannot save likes snapshot: %v", err)
 			problem(w, 500, "Не удалось сохранить коллекцию. Попробуйте ещё раз.")
 			return
@@ -379,6 +379,7 @@ func (a *app) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/profile", a.profile)
 	mux.HandleFunc("GET /api/stats", a.stats)
+	mux.HandleFunc("GET /api/collection/tracks", a.collectionTracks)
 	mux.HandleFunc("POST /api/stats/refresh", a.stats)
 	mux.HandleFunc("GET /api/stats/month/{month}", a.monthStats)
 	mux.HandleFunc("GET /api/listening-history", a.historyPage)
@@ -461,6 +462,7 @@ func main() {
 		log.Fatalf("Cannot open the likes collector: %v", err)
 	}
 	go library.runIdentityBackfill(context.Background(), a.yandex)
+	go a.runCollectionCredits(context.Background())
 	server := &http.Server{
 		Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: a.handler(),
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second,

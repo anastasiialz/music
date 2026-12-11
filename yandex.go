@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -248,14 +249,16 @@ func catalogImageURL(raw string) string {
 }
 
 type trackAlbum struct {
-	Title       string `json:"title"`
-	CoverURI    string `json:"coverUri,omitempty"`
-	Genre       string `json:"genre"`
-	Year        int    `json:"year"`
-	ReleaseDate string `json:"releaseDate"`
+	ID          catalogID `json:"id,omitempty"`
+	Title       string    `json:"title"`
+	CoverURI    string    `json:"coverUri,omitempty"`
+	Genre       string    `json:"genre"`
+	Year        int       `json:"year"`
+	ReleaseDate string    `json:"releaseDate"`
 }
 
 type track struct {
+	Available  *bool        `json:"available,omitempty"`
 	Title      string       `json:"title"`
 	CoverURI   string       `json:"coverUri,omitempty"`
 	DurationMS int          `json:"durationMs"`
@@ -278,12 +281,14 @@ func (t track) coverURL() string {
 }
 
 type librarySnapshot struct {
-	accountUID  int64
-	tracks      []track
-	saved       map[string]bool
-	likedAt     map[string]time.Time
-	genreLabels map[string]string
-	stats       libraryStats
+	accountUID    int64
+	tracks        []track
+	removedTracks []track
+	failedCatalog map[string]bool
+	saved         map[string]bool
+	likedAt       map[string]time.Time
+	genreLabels   map[string]string
+	stats         libraryStats
 }
 
 func (y yandex) accountUID(ctx context.Context, token string) (int64, error) {
@@ -305,77 +310,125 @@ func (y yandex) accountUID(ctx context.Context, token string) (int64, error) {
 
 const catalogTrackBatchSize = 100
 
-func (y yandex) library(ctx context.Context, token string, uid int64) (librarySnapshot, error) {
+type yandexLikedTrack struct {
+	ID        catalogID `json:"id"`
+	AlbumID   catalogID `json:"albumId"`
+	Timestamp string    `json:"timestamp"`
+}
+
+type yandexLikes struct {
+	UID        int64              `json:"uid"`
+	Count      *int               `json:"count"`
+	TrackCount *int               `json:"trackCount"`
+	HasMore    bool               `json:"hasMore"`
+	NextCursor string             `json:"nextCursor"`
+	Tracks     []yandexLikedTrack `json:"tracks"`
+}
+
+func (list *yandexLikes) validate(uid int64) error {
+	if list == nil || list.Tracks == nil || (list.UID != 0 && list.UID != uid) || list.HasMore || list.NextCursor != "" {
+		return errors.New("missing or incomplete Yandex likes list")
+	}
+	for _, count := range []*int{list.Count, list.TrackCount} {
+		if count != nil && *count != len(list.Tracks) {
+			return errors.New("Yandex likes count does not match track list")
+		}
+	}
+	return nil
+}
+
+func (list *yandexLikes) snapshot(uid int64) (librarySnapshot, []string, error) {
+	if err := list.validate(uid); err != nil {
+		return librarySnapshot{}, nil, err
+	}
+	snapshot := librarySnapshot{accountUID: uid, saved: make(map[string]bool), likedAt: make(map[string]time.Time)}
+	var ids []string
+	for _, item := range list.Tracks {
+		id := string(item.ID)
+		if strings.TrimSpace(id) == "" {
+			return librarySnapshot{}, nil, errors.New("missing track ID in Yandex likes list")
+		}
+		if added, err := time.Parse(time.RFC3339Nano, item.Timestamp); err == nil && added.After(snapshot.likedAt[id]) && time.Unix(0, added.UnixNano()).Equal(added) {
+			snapshot.likedAt[id] = added.UTC()
+		}
+		if snapshot.saved[id] {
+			continue
+		}
+		snapshot.saved[id] = true
+		if item.AlbumID != "" {
+			id += ":" + string(item.AlbumID)
+		}
+		ids = append(ids, id)
+	}
+	return snapshot, ids, nil
+}
+
+func (y yandex) library(ctx context.Context, token string, uid int64, previous map[string]time.Time) (librarySnapshot, error) {
 	var likes struct {
 		Result struct {
-			Library *struct {
-				UID        int64  `json:"uid"`
-				Count      *int   `json:"count"`
-				TrackCount *int   `json:"trackCount"`
-				HasMore    bool   `json:"hasMore"`
-				NextCursor string `json:"nextCursor"`
-				Tracks     []struct {
-					ID        catalogID `json:"id"`
-					AlbumID   catalogID `json:"albumId"`
-					Timestamp string    `json:"timestamp"`
-				} `json:"tracks"`
-			} `json:"library"`
+			Library *yandexLikes `json:"library"`
 		} `json:"result"`
 	}
 	path := "/users/" + strconv.FormatInt(uid, 10) + "/likes/tracks"
 	if err := y.request(ctx, y.musicURL+path, token, nil, &likes); err != nil {
 		return librarySnapshot{}, err
 	}
-	list := likes.Result.Library
-	if list == nil || list.Tracks == nil || (list.UID != 0 && list.UID != uid) || list.HasMore || list.NextCursor != "" {
-		return librarySnapshot{}, errors.New("missing or incomplete Yandex likes list")
+	snapshot, ids, err := likes.Result.Library.snapshot(uid)
+	if err != nil {
+		return librarySnapshot{}, err
 	}
-	for _, count := range []*int{list.Count, list.TrackCount} {
-		if count != nil && *count != len(list.Tracks) {
-			return librarySnapshot{}, errors.New("Yandex likes count does not match track list")
-		}
+	snapshot.tracks, snapshot.failedCatalog = y.collectionMetadata(ctx, ids)
+	snapshot.removedTracks, _ = y.collectionMetadata(ctx, removedTrackIDs(previous, snapshot.saved))
+	if len(snapshot.tracks) > 0 {
+		snapshot.genreLabels = y.genreLabels(ctx)
 	}
+	return snapshot, nil
+}
 
-	seen := make(map[string]bool)
-	likedAt := make(map[string]time.Time)
-	var ids []string
-	for _, item := range list.Tracks {
-		id := string(item.ID)
-		if strings.TrimSpace(id) == "" {
-			return librarySnapshot{}, errors.New("missing track ID in Yandex likes list")
+func removedTrackIDs(previous map[string]time.Time, current map[string]bool) []string {
+	var removed []string
+	for id := range previous {
+		if !current[id] {
+			removed = append(removed, id)
 		}
-		if added, err := time.Parse(time.RFC3339Nano, item.Timestamp); err == nil && added.After(likedAt[id]) && time.Unix(0, added.UnixNano()).Equal(added) {
-			likedAt[id] = added.UTC()
-		}
-		if seen[id] {
+	}
+	slices.Sort(removed)
+	return removed
+}
+
+// Likes membership and catalog responses are independent. A failed batch
+// supplies no cards, not evidence that its tracks are unavailable.
+func (y yandex) collectionMetadata(ctx context.Context, ids []string) ([]track, map[string]bool) {
+	var tracks []track
+	var failed map[string]bool
+	for batch := range slices.Chunk(ids, catalogTrackBatchSize) {
+		found, err := y.trackMetadata(ctx, batch)
+		if err == nil {
+			tracks = append(tracks, matchedTracks(batch, found)...)
 			continue
 		}
-		seen[id] = true
-		if item.AlbumID != "" {
-			id += ":" + string(item.AlbumID)
+		if failed == nil {
+			failed = make(map[string]bool)
 		}
-		ids = append(ids, id)
+		for _, id := range batch {
+			key, _, _ := strings.Cut(id, ":")
+			failed[key] = true
+		}
 	}
+	return tracks, failed
+}
 
-	var tracks []track
-	for start := 0; start < len(ids); start += catalogTrackBatchSize {
-		batch, err := y.trackMetadata(ctx, ids[start:min(start+catalogTrackBatchSize, len(ids))])
-		if err != nil {
-			return librarySnapshot{}, fmt.Errorf("load track metadata: %v", err)
-		}
-		for _, entry := range batch {
-			if seen[string(entry.ID)] {
-				tracks = append(tracks, entry)
-			}
-		}
+func matchedTracks(ids []string, tracks []track) []track {
+	expected := make(map[catalogID]bool, len(ids))
+	for _, id := range ids {
+		key, _, _ := strings.Cut(id, ":")
+		expected[catalogID(key)] = true
 	}
-	var labels map[string]string
-	if len(tracks) > 0 {
-		labels = y.genreLabels(ctx)
-	}
-	return librarySnapshot{
-		accountUID: uid, tracks: tracks, saved: seen, likedAt: likedAt, genreLabels: labels,
-	}, nil
+	return slices.DeleteFunc(tracks, func(item track) bool {
+		keep := expected[item.ID]
+		delete(expected, item.ID)
+		return !keep
+	})
 }
 
 func (y yandex) trackMetadata(ctx context.Context, ids []string) ([]track, error) {

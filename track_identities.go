@@ -16,6 +16,20 @@ type savedArtist struct {
 	Name string    `json:"name"`
 }
 
+func trackArtistCredits(artists []artist) []savedArtist {
+	credits := make([]savedArtist, 0, len(artists))
+	seen := make(map[string]bool)
+	for _, item := range artists {
+		name := strings.TrimSpace(item.Name)
+		key := item.key(name)
+		if name != "" && !seen[key] {
+			credits = append(credits, savedArtist{ID: item.ID, Name: name})
+			seen[key] = true
+		}
+	}
+	return credits
+}
+
 func (t track) withSavedIdentity(saved track) track {
 	if t.ID == "" {
 		return saved
@@ -90,16 +104,7 @@ func writeTrackIdentities(ctx context.Context, tx *sql.Tx, tracks []track, obser
 		if title != "" {
 			titleAt = at
 		}
-		credits := make([]savedArtist, 0, len(item.Artists))
-		seen := make(map[string]bool)
-		for _, a := range item.Artists {
-			name := strings.TrimSpace(a.Name)
-			key := a.key(name)
-			if name != "" && !seen[key] {
-				credits = append(credits, savedArtist{ID: a.ID, Name: name})
-				seen[key] = true
-			}
-		}
+		credits := trackArtistCredits(item.Artists)
 		if len(credits) != 0 {
 			artistsAt = at
 		}

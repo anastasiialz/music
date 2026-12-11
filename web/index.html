@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/yearly.js" defer></script>
   <script src="/history.js" defer></script>
+  <script src="/collection.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -60,6 +61,7 @@
             <p id="likes-sync-status" class="note" role="status"></p>
           </div>
           <div class="device-actions">
+            <a href="#collection-tracks" class="button secondary">К списку треков</a>
             <button id="likes-sync-refresh" class="button secondary" type="button">Обновить сейчас</button>
             <button id="likes-sync-enable" class="button secondary" type="button" hidden>Включить фоновый сбор</button>
             <button id="likes-sync-disable" class="button secondary" type="button" hidden>Выключить фоновый сбор</button>
@@ -177,6 +179,37 @@
           <h3 id="trend-year"></h3>
           <ul id="trend-values" class="trend-values" aria-labelledby="trend-year"></ul>
         </section>
+      </section>
+      <section id="collection-tracks" class="panel collection-tracks" aria-labelledby="collection-tracks-title">
+        <h2 id="collection-tracks-title">Треки коллекции</h2>
+        <p class="note">В списке — треки из «Мне нравится» и архив. Метки ИИ загружаются постепенно.</p>
+        <div class="collection-filters">
+          <label>Треки
+            <select id="collection-catalog-filter">
+              <option value="liked">Сейчас в «Мне нравится»</option>
+              <option value="missing">Нет карточки, названия или исполнителей</option>
+              <option value="unavailable">Недоступны по данным Яндекса</option>
+              <option value="changed">Изменились в каталоге</option>
+              <option value="removed">Исчезли из «Мне нравится»</option>
+              <option value="all">Все, включая архив</option>
+            </select>
+          </label>
+          <label>Использование ИИ
+            <select id="collection-ai-filter">
+              <option value="">Любые сведения</option>
+              <option value="full">Полностью создан с ИИ</option>
+              <option value="partial">Частично создан с ИИ</option>
+              <option value="possible">Возможно, создан с ИИ</option>
+              <option value="other">Другая метка ИИ</option>
+              <option value="none">Без метки ИИ</option>
+              <option value="unknown">Нет сведений об ИИ</option>
+            </select>
+          </label>
+        </div>
+        <p id="collection-tracks-status" class="note" role="status"></p>
+        <button id="collection-tracks-retry" class="button secondary" type="button" hidden>Повторить загрузку треков</button>
+        <ul id="collection-track-list" class="history-tracks" aria-labelledby="collection-tracks-title"></ul>
+        <button id="collection-tracks-more" class="button secondary" type="button" hidden>Показать ещё треки</button>
       </section>
     </div>
     <div id="listening-history" class="history-view" role="tabpanel" aria-labelledby="history-tab" tabindex="0" hidden>

@@ -72,6 +72,10 @@ const listeningStats = createListeningStats({
   loadStats: (period, signal) => api("listening-history/stats/" + period, "GET", signal),
   onUnauthorized: showLogin,
 });
+const likedTracks = createCollectionTracks({
+  loadEntries: (signal) => api("collection/tracks", "GET", signal),
+  onUnauthorized: showLogin,
+});
 
 function selectLibraryTab(tab, updateHash = false) {
   if (libraryTabs.hidden) return;
@@ -87,6 +91,7 @@ function selectLibraryTab(tab, updateHash = false) {
   }
   listeningHistory.activate(showHistory);
   listeningStats.activate(showHistory);
+  likedTracks.activate(!showHistory);
 }
 
 function selectTabFromHash() {
@@ -115,6 +120,7 @@ function showLogin(message = "") {
   element("collection-feedback").hidden = false;
   listeningHistory.reset();
   listeningStats.reset();
+  likedTracks.reset();
   hideSync();
   device.hidden = true;
   dashboard.hidden = true;
@@ -462,6 +468,7 @@ function showDashboard(data, preserveMonth = false) {
   yearlyDashboard.render(data.years, data.genreTrends, rankings);
   dashboard.hidden = false;
   retry.hidden = true;
+  likedTracks.refresh();
   status.textContent = data.tracks ? "" : "В «Мне нравится» пока нет треков.";
   if (month && data.months.some((entry) => entry.month === month)) {
     selectMonth(month);
