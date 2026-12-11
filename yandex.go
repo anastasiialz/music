@@ -303,6 +303,8 @@ func (y yandex) accountUID(ctx context.Context, token string) (int64, error) {
 	return account.Result.Account.UID, nil
 }
 
+const catalogTrackBatchSize = 100
+
 func (y yandex) library(ctx context.Context, token string, uid int64) (librarySnapshot, error) {
 	var likes struct {
 		Result struct {
@@ -356,8 +358,8 @@ func (y yandex) library(ctx context.Context, token string, uid int64) (librarySn
 	}
 
 	var tracks []track
-	for start := 0; start < len(ids); start += 100 {
-		batch, err := y.trackMetadata(ctx, ids[start:min(start+100, len(ids))])
+	for start := 0; start < len(ids); start += catalogTrackBatchSize {
+		batch, err := y.trackMetadata(ctx, ids[start:min(start+catalogTrackBatchSize, len(ids))])
 		if err != nil {
 			return librarySnapshot{}, fmt.Errorf("load track metadata: %v", err)
 		}

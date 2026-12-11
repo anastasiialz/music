@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 )
@@ -23,6 +24,17 @@ type historyCatalog struct {
 func (a *app) historyTrackMetadata(ctx context.Context, ids []string) map[string]track {
 	catalog := &a.historyCatalog
 	metadata := make(map[string]track, len(ids))
+	if len(ids) == 0 {
+		return metadata
+	}
+	var saved map[string]track
+	if a.libraryStore != nil {
+		var err error
+		saved, err = a.libraryStore.trackIdentities(ctx, ids)
+		if err != nil {
+			log.Printf("Cannot read saved track identities: %v", err)
+		}
+	}
 	missing := make([]string, 0, len(ids))
 	catalog.mu.Lock()
 	if !time.Now().Before(catalog.tracksExpiry) {
@@ -38,9 +50,9 @@ func (a *app) historyTrackMetadata(ctx context.Context, ids []string) map[string
 	}
 	catalog.mu.Unlock()
 
-	const batchSize = 100
-	for start := 0; start < len(missing) && ctx.Err() == nil; start += batchSize {
-		ids := missing[start:min(start+batchSize, len(missing))]
+	for start := 0; start < len(missing) && ctx.Err() == nil; start += catalogTrackBatchSize {
+		ids := missing[start:min(start+catalogTrackBatchSize, len(missing))]
+		at := time.Now()
 		batch, err := a.yandex.trackMetadata(ctx, ids)
 		if err != nil {
 			continue
@@ -49,14 +61,24 @@ func (a *app) historyTrackMetadata(ctx context.Context, ids []string) map[string
 		for _, item := range batch {
 			found[string(item.ID)] = item
 		}
+		var toArchive []track
 		catalog.mu.Lock()
 		for _, id := range ids {
 			if item, ok := found[id]; ok {
 				metadata[id] = item
 				catalog.tracks[id] = item
+				toArchive = append(toArchive, item)
 			}
 		}
 		catalog.mu.Unlock()
+		if a.libraryStore != nil {
+			if err := a.libraryStore.saveTrackIdentities(ctx, toArchive, at); err != nil {
+				log.Printf("Cannot archive track identities: %v", err)
+			}
+		}
+	}
+	for id, item := range saved {
+		metadata[id] = metadata[id].withSavedIdentity(item)
 	}
 	return metadata
 }

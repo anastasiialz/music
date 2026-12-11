@@ -460,6 +460,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Cannot open the likes collector: %v", err)
 	}
+	go library.runIdentityBackfill(context.Background(), a.yandex)
 	server := &http.Server{
 		Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: a.handler(),
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second,

@@ -24,11 +24,15 @@ var librarySchemaV2 string
 //go:embed migrations/003_listening_history.sql
 var librarySchemaV3 string
 
+//go:embed migrations/004_track_identities.sql
+var librarySchemaV4 string
+
 // The index plus one is the on-disk schema version. Append new migrations.
-var libraryMigrations = []string{librarySchemaV1, librarySchemaV2, librarySchemaV3}
+var libraryMigrations = []string{librarySchemaV1, librarySchemaV2, librarySchemaV3, librarySchemaV4}
 
 type libraryStore struct {
-	db *sql.DB
+	db               *sql.DB
+	identityBackfill chan struct{}
 }
 
 func openLibraryStore(root string) (*libraryStore, error) {
@@ -61,7 +65,7 @@ func openLibraryStore(root string) (*libraryStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &libraryStore{db: db}, nil
+	return &libraryStore{db: db, identityBackfill: make(chan struct{}, 1)}, nil
 }
 
 func migrateLibrary(ctx context.Context, db *sql.DB) error {
@@ -80,6 +84,11 @@ func migrateLibrary(ctx context.Context, db *sql.DB) error {
 	for version < len(libraryMigrations) {
 		if _, err := tx.ExecContext(ctx, libraryMigrations[version]); err != nil {
 			return fmt.Errorf("library migration %d: %w", version+1, err)
+		}
+		if version == 3 {
+			if err := seedTrackIdentities(ctx, tx); err != nil {
+				return fmt.Errorf("initialize track identities: %w", err)
+			}
 		}
 		version++
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, version)); err != nil {
@@ -170,6 +179,12 @@ func (s *libraryStore) savedLibrary(ctx context.Context, uid int64) (librarySnap
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return librarySnapshot{}, false, err
 	}
+	identities, err := readTrackIdentities(ctx, tx, `SELECT i.track_id, i.title, i.artists
+		FROM library_likes l JOIN track_identities i ON i.track_id = l.track_id
+		WHERE l.account_uid = ? AND l.is_liked = 1`, uid)
+	if err != nil {
+		return librarySnapshot{}, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return librarySnapshot{}, false, err
 	}
@@ -178,6 +193,14 @@ func (s *libraryStore) savedLibrary(ctx context.Context, uid int64) (librarySnap
 		if err := json.Unmarshal(data, &catalog); err != nil {
 			return librarySnapshot{}, false, err
 		}
+	}
+	for i, item := range catalog.Tracks {
+		id := string(item.ID)
+		catalog.Tracks[i] = item.withSavedIdentity(identities[id])
+		delete(identities, id)
+	}
+	for _, item := range identities {
+		catalog.Tracks = append(catalog.Tracks, item)
 	}
 	snapshot := librarySnapshot{accountUID: uid, tracks: catalog.Tracks, genreLabels: catalog.Genres,
 		saved: make(map[string]bool, len(likes)), likedAt: make(map[string]time.Time, len(likes))}
@@ -213,6 +236,9 @@ func (s *libraryStore) saveLikes(ctx context.Context, snapshot librarySnapshot, 
 	}
 	if !observedAt.After(previous) {
 		return nil // A delayed request must not undo a newer snapshot.
+	}
+	if err := writeTrackIdentities(ctx, tx, snapshot.tracks, observedAt); err != nil {
+		return err
 	}
 	active, err := loadActiveLikes(ctx, tx, uid)
 	if err != nil {
@@ -252,7 +278,11 @@ func (s *libraryStore) saveLikes(ctx context.Context, snapshot librarySnapshot, 
 	if err := updateLibrarySync(ctx, tx, uid, likesSource, observedAt); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.scheduleIdentityBackfill()
+	return nil
 }
 
 type listeningRecord struct {
@@ -298,7 +328,11 @@ func (s *libraryStore) saveListeningHistory(ctx context.Context, uid int64, wind
 	if err := updateLibrarySync(ctx, tx, uid, historySource, syncedAt); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.scheduleIdentityBackfill()
+	return nil
 }
 
 func updateHistoryCoverage(ctx context.Context, tx *sql.Tx, uid int64, oldestDay string, at time.Time) error {
