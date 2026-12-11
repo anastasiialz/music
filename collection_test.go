@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -249,6 +250,33 @@ func TestCollectionMigratesCatalogAndDoesNotTreatAnEmptyResultAsAChange(t *testi
 	}
 	rows = collectionRows(t, call("GET", path, "owner", 200))
 	checkCollectionRow(t, rows["1"], map[string]any{"title": "Migrated track", "changed": nil, "saved": nil})
+}
+
+func TestCollectionMigrationFitsStartupDeadlineForLargeLibrary(t *testing.T) {
+	root := t.TempDir()
+	store := openTestLibrary(t, root)
+	const tracks = 2000
+	snapshot := librarySnapshot{accountUID: 42, saved: make(map[string]bool, tracks)}
+	title := strings.Repeat("Synthetic catalog metadata ", 64)
+	for index := 1; index <= tracks; index++ {
+		id := strconv.Itoa(index)
+		snapshot.saved[id] = true
+		snapshot.tracks = append(snapshot.tracks, track{ID: catalogID(id), Title: title})
+	}
+	if err := store.saveLikes(t.Context(), snapshot, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE collection_credits; DROP TABLE collection_catalog; PRAGMA user_version = 4`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	migrated := openTestLibrary(t, root)
+	var count int
+	if err := migrated.db.QueryRowContext(t.Context(), `SELECT count(*) FROM collection_catalog`).Scan(&count); err != nil || count != tracks {
+		t.Fatalf("migrated %d of %d catalog cards: %v", count, tracks, err)
+	}
 }
 
 func TestCollectionCreditWorkerIndexesSavedTracksAndStops(t *testing.T) {
