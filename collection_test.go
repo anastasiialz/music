@@ -16,7 +16,8 @@ func TestCollectionReadsSavedCardsThroughCatalogFailures(t *testing.T) {
 	store := openTestLibrary(t, root)
 	likes := `{"result":{"library":{"tracks":[{"id":1},{"id":2},{"id":3},{"id":4}]}}}`
 	catalog := `{"result":[
-		{"id":1,"available":true,"title":"Original","artists":[{"id":10,"name":"Artist"},{"name":"Guest"}],
+		{"id":1,"available":true,"title":"Original","artists":[{"id":10,"name":"Artist"},{"id":10,"name":"Artist"},
+		 {"id":99,"name":" "},{"name":"Guest"}],
 		 "albums":[{"id":20,"title":"Album","year":1998,"coverUri":"avatars.yandex.net/album/%%"}]},
 		{"id":2,"available":true,"title":"Removed"},
 		{"id":3,"available":true,"title":"Unlisted"}]}`
@@ -73,13 +74,14 @@ func TestCollectionReadsSavedCardsThroughCatalogFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.libraryStore = openTestLibrary(t, root)
+	likes = `{"result":{"library":{"tracks":[{"id":1}]}}}`
 	code = 503
 	var dashboard timelineOverview
 	if err := json.Unmarshal(call("POST", "/api/stats/refresh", "owner", 200), &dashboard); err != nil {
 		t.Fatal(err)
 	}
-	if dashboard.Tracks != 2 || dashboard.MissingTracks != 1 {
-		t.Fatalf("catalog outage changed the saved dashboard: %+v", dashboard)
+	if dashboard.Tracks != 1 || dashboard.MissingTracks != 0 {
+		t.Fatalf("expected updated likes and retained dashboard metadata during the outage: %+v", dashboard)
 	}
 	foundGenre := false
 	for _, genre := range dashboard.Genres {
@@ -96,7 +98,7 @@ func TestCollectionReadsSavedCardsThroughCatalogFailures(t *testing.T) {
 		"saved": []any{"title", "artists", "album", "cover", "year"},
 	})
 	checkCollectionRow(t, rows["2"], map[string]any{"title": "Removed", "liked": false, "availability": "unavailable", "availabilitySaved": true})
-	checkCollectionRow(t, rows["4"], map[string]any{"liked": true, "availability": "unknown", "changed": nil})
+	checkCollectionRow(t, rows["4"], map[string]any{"liked": false, "availability": "unknown", "changed": nil})
 	if got := collectionRows(t, call("GET", path, "other", 200)); len(got) != 0 {
 		t.Fatalf("collection leaked between accounts: %v", got)
 	}
