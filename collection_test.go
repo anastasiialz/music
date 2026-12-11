@@ -120,12 +120,20 @@ func TestCollectionDetectsIsolatedCatalogChanges(t *testing.T) {
 		func(t *track) { t.CoverURI = "avatars.yandex.net/other/%%" },
 		func(t *track) { t.Available = &no },
 		func(t *track) { t.Title = "  Same title  " },
+		func(t *track) { t.Artists = []artist{{Name: "Changed artist"}} },
+		func(t *track) { t.Available = &no },
 	} {
 		id := strconv.Itoa(index + 1)
 		snapshot.saved[id] = true
 		item := track{ID: catalogID(id), Title: "Same title", Available: &yes,
 			CoverURI: "avatars.yandex.net/original/%%", Artists: []artist{{ID: "1", Name: "Artist"}},
 			Albums: []trackAlbum{{ID: "10", Title: "Album", Year: 2000}}}
+		switch id {
+		case "9":
+			item = track{ID: item.ID, Artists: item.Artists}
+		case "10":
+			item = track{ID: item.ID, Available: item.Available}
+		}
 		snapshot.tracks = append(snapshot.tracks, item)
 		update(&item)
 		next.tracks = append(next.tracks, item)
@@ -144,8 +152,106 @@ func TestCollectionDetectsIsolatedCatalogChanges(t *testing.T) {
 		checkCollectionRow(t, rows[strconv.Itoa(id)], map[string]any{"changed": true})
 	}
 	checkCollectionRow(t, rows["8"], map[string]any{"changed": nil})
+	checkCollectionRow(t, rows["9"], map[string]any{"changed": true})
+	checkCollectionRow(t, rows["10"], map[string]any{"changed": true})
 	checkCollectionRow(t, rows["3"], map[string]any{"saved": []any{"artists"},
 		"artists": []any{map[string]any{"id": "1", "name": "Artist"}}})
+}
+
+func TestCollectionKeepsPersonalUploadCardsPerAccount(t *testing.T) {
+	const upload = "c676f738-f1d5-4c74-ad0e-dd8af5662822"
+	const otherUpload = "7d49dc7c-0db2-43df-ac3d-81c65286838a"
+	const path = "/api/collection/tracks"
+	root := t.TempDir()
+	store := openTestLibrary(t, root)
+	var removed, offline bool
+	var uploadRequests int
+	y := mockYandex(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/users/42/likes/tracks":
+			if removed {
+				return upstreamResult(200, `{"result":{"library":{"tracks":[{"id":10},{"id":"`+otherUpload+`"}]}}}`)
+			}
+			return upstreamResult(200, `{"result":{"library":{"tracks":[{"id":10,"albumId":20},{"id":"`+upload+`","albumId":30},{"id":"`+otherUpload+`"}]}}}`)
+		case "/users/99/likes/tracks":
+			return upstreamResult(200, `{"result":{"library":{"tracks":[{"id":"`+upload+`"}]}}}`)
+		case "/genres":
+			return upstreamResult(200, `{"result":[]}`)
+		case "/tracks":
+			ids := r.FormValue("track-ids")
+			switch r.Header.Get("Authorization") {
+			case "OAuth owner-token":
+				uploadRequests++
+				if ids != upload+","+otherUpload && ids != otherUpload+","+upload {
+					t.Errorf("unexpected authorized track IDs: %q", ids)
+				}
+				if offline {
+					return upstreamResult(503, "")
+				}
+				return upstreamResult(200, `{"result":[
+					{"id":"`+upload+`","title":"Private recording","ugcArtistName":" First artist ; Guest artist ; ","trackSource":"UGC"},
+					{"id":"`+otherUpload+`","title":"Second recording","ugcArtistName":"Raw artist","artists":[{"id":12,"name":"Catalog artist"}]}
+				]}`)
+			case "OAuth other-token":
+				if ids != upload {
+					t.Errorf("unexpected IDs for the other account: %q", ids)
+				}
+				return upstreamResult(200, `{"result":[{"id":"`+upload+`","error":"not-found"}]}`)
+			case "":
+				if ids != "10:20" && ids != "10" {
+					t.Errorf("unexpected unauthenticated track IDs: %q", ids)
+				}
+				return upstreamResult(200, `{"result":[{"id":10,"title":"Public track"}]}`)
+			default:
+				t.Fatal("unexpected credentials for the catalog request")
+				return nil, nil
+			}
+		default:
+			t.Fatalf("unexpected request to %s", r.URL.Path)
+			return nil, nil
+		}
+	})
+	a := &app{libraryStore: store, yandex: y, sessions: map[string]*loginSession{
+		"owner": {uid: 42, token: "owner-token", expiresAt: time.Now().Add(time.Hour)},
+		"other": {uid: 99, token: "other-token", expiresAt: time.Now().Add(time.Hour)},
+	}}
+	// Older versions saved the public catalog's not-found reply as a bare ID.
+	snapshot := librarySnapshot{accountUID: 42, saved: map[string]bool{upload: true}, tracks: []track{{ID: upload}}}
+	if err := store.saveLikes(t.Context(), snapshot, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	call := collectionRequester(t, a)
+	call("POST", "/api/stats/refresh", "owner", 200)
+	ownerRows := collectionRows(t, call("GET", path, "owner", 200))
+	checkCollectionRow(t, ownerRows[upload], map[string]any{
+		"title": "Private recording", "liked": true, "changed": nil, "missing": nil,
+		"artists": []any{map[string]any{"name": "First artist"}, map[string]any{"name": "Guest artist"}},
+	})
+	checkCollectionRow(t, ownerRows[otherUpload], map[string]any{
+		"title": "Second recording", "artists": []any{map[string]any{"id": "12", "name": "Catalog artist"}},
+	})
+	checkCollectionRow(t, ownerRows["10"], map[string]any{"title": "Public track"})
+
+	call("POST", "/api/stats/refresh", "other", 200)
+	otherRows := collectionRows(t, call("GET", path, "other", 200))
+	checkCollectionRow(t, otherRows[upload], map[string]any{"title": nil, "artists": nil, "missing": []any{"card"}})
+
+	if err := store.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.libraryStore = openTestLibrary(t, root)
+	removed, offline = true, true
+	call("POST", "/api/stats/refresh", "owner", 200)
+	ownerRows = collectionRows(t, call("GET", path, "owner", 200))
+	checkCollectionRow(t, ownerRows[upload], map[string]any{
+		"title": "Private recording", "liked": false, "changed": nil, "saved": []any{"title", "artists"},
+	})
+	checkCollectionRow(t, ownerRows[otherUpload], map[string]any{
+		"title": "Second recording", "liked": true, "saved": []any{"title", "artists"},
+	})
+	if uploadRequests != 2 {
+		t.Fatalf("expected one authorized lookup per refresh, got %d", uploadRequests)
+	}
 }
 
 func TestCollectionReadsAICreditsOfflineAfterRestart(t *testing.T) {

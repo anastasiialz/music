@@ -125,8 +125,8 @@ func (s *libraryStore) fetchLikes(ctx context.Context, y yandex, token string, u
 	return y.library(ctx, token, uid, previous)
 }
 
-func writeCollectionCards(ctx context.Context, tx *sql.Tx, uid int64, liked, removed []track, at time.Time) error {
-	for _, item := range slices.Concat(liked, removed) {
+func writeCollectionCards(ctx context.Context, tx *sql.Tx, uid int64, at time.Time, batches ...[]track) error {
+	for _, item := range slices.Concat(batches...) {
 		if err := writeCollectionCard(ctx, tx, uid, item, at); err != nil {
 			return err
 		}
@@ -186,6 +186,10 @@ func (archive collectionArchive) differs(item track, card collectionCard) bool {
 		return false
 	}
 	previous := projectCollectionCard(archive.latest)
+	// Older responses could leave an ID-only placeholder in the archive.
+	if previous.collectionFacts == (collectionFacts{}) && len(previous.Artists) == 0 && archive.latest.Available == nil {
+		return false
+	}
 	// Before the track list, snapshots did not retain album IDs or availability.
 	if archive.legacy {
 		previous.Album.ID = ""

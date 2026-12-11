@@ -275,7 +275,7 @@ func (s *libraryStore) saveLikes(ctx context.Context, snapshot librarySnapshot, 
 	if err := writeLikeEvents(ctx, tx, snapshot, previous, observedAt); err != nil {
 		return err
 	}
-	if err := writeCollectionCards(ctx, tx, uid, snapshot.tracks, snapshot.removedTracks, observedAt); err != nil {
+	if err := writeCollectionCards(ctx, tx, uid, observedAt, snapshot.tracks, snapshot.removedTracks, snapshot.uploadedTracks); err != nil {
 		return err
 	}
 	if err := writeDashboardCatalog(ctx, tx, snapshot); err != nil {

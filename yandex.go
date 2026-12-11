@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -281,14 +282,15 @@ func (t track) coverURL() string {
 }
 
 type librarySnapshot struct {
-	accountUID    int64
-	tracks        []track
-	removedTracks []track
-	failedCatalog map[string]bool
-	saved         map[string]bool
-	likedAt       map[string]time.Time
-	genreLabels   map[string]string
-	stats         libraryStats
+	accountUID     int64
+	tracks         []track
+	removedTracks  []track
+	uploadedTracks []track
+	failedCatalog  map[string]bool
+	saved          map[string]bool
+	likedAt        map[string]time.Time
+	genreLabels    map[string]string
+	stats          libraryStats
 }
 
 func (y yandex) accountUID(ctx context.Context, token string) (int64, error) {
@@ -377,12 +379,30 @@ func (y yandex) library(ctx context.Context, token string, uid int64, previous m
 	if err != nil {
 		return librarySnapshot{}, err
 	}
-	snapshot.tracks, snapshot.failedCatalog = y.collectionMetadata(ctx, ids)
-	snapshot.removedTracks, _ = y.collectionMetadata(ctx, removedTrackIDs(previous, snapshot.saved))
+	public, uploads := splitTrackLookups(ids)
+	removed, removedUploads := splitTrackLookups(removedTrackIDs(previous, snapshot.saved))
+	snapshot.tracks, snapshot.failedCatalog = y.collectionMetadata(ctx, "", public)
+	snapshot.removedTracks, _ = y.collectionMetadata(ctx, "", removed)
+	// Authorized cards belong only to this account's collection archive.
+	snapshot.uploadedTracks, _ = y.collectionMetadata(ctx, token, slices.Concat(uploads, removedUploads))
 	if len(snapshot.tracks) > 0 {
 		snapshot.genreLabels = y.genreLabels(ctx)
 	}
 	return snapshot, nil
+}
+
+var uploadTrackID = regexp.MustCompile(`^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$`)
+
+func splitTrackLookups(ids []string) (public, uploads []string) {
+	for _, id := range ids {
+		base, _, _ := strings.Cut(id, ":")
+		if uploadTrackID.MatchString(base) {
+			uploads = append(uploads, base)
+		} else {
+			public = append(public, id)
+		}
+	}
+	return public, uploads
 }
 
 func removedTrackIDs(previous map[string]time.Time, current map[string]bool) []string {
@@ -398,11 +418,11 @@ func removedTrackIDs(previous map[string]time.Time, current map[string]bool) []s
 
 // Likes membership and catalog responses are independent. A failed batch
 // supplies no cards, not evidence that its tracks are unavailable.
-func (y yandex) collectionMetadata(ctx context.Context, ids []string) ([]track, map[string]bool) {
+func (y yandex) collectionMetadata(ctx context.Context, token string, ids []string) ([]track, map[string]bool) {
 	var tracks []track
 	var failed map[string]bool
 	for batch := range slices.Chunk(ids, catalogTrackBatchSize) {
-		found, err := y.trackMetadata(ctx, batch)
+		found, err := y.trackMetadataWithToken(ctx, token, batch)
 		if err == nil {
 			tracks = append(tracks, matchedTracks(batch, found)...)
 			continue
@@ -432,10 +452,18 @@ func matchedTracks(ids []string, tracks []track) []track {
 }
 
 func (y yandex) trackMetadata(ctx context.Context, ids []string) ([]track, error) {
+	return y.trackMetadataWithToken(ctx, "", ids)
+}
+
+func (y yandex) trackMetadataWithToken(ctx context.Context, token string, ids []string) ([]track, error) {
 	var batch struct {
-		Result *[]track `json:"result"`
+		Result *[]struct {
+			track
+			Error     string `json:"error"`
+			UGCArtist string `json:"ugcArtistName"`
+		} `json:"result"`
 	}
-	err := y.request(ctx, y.musicURL+"/tracks", "", url.Values{
+	err := y.request(ctx, y.musicURL+"/tracks", token, url.Values{
 		"track-ids":      {strings.Join(ids, ",")},
 		"with-positions": {"false"},
 	}, &batch)
@@ -445,7 +473,30 @@ func (y yandex) trackMetadata(ctx context.Context, ids []string) ([]track, error
 	if batch.Result == nil {
 		return nil, errors.New("missing tracks in Yandex response")
 	}
-	return *batch.Result, nil
+	items := make([]track, 0, len(*batch.Result))
+	for _, card := range *batch.Result {
+		if card.Error != "" {
+			continue
+		}
+		if token != "" {
+			card.track.Artists = uploadArtists(card.track.Artists, card.UGCArtist)
+		}
+		items = append(items, card.track)
+	}
+	return items, nil
+}
+
+func uploadArtists(artists []artist, ugcArtist string) []artist {
+	if slices.ContainsFunc(artists, func(credit artist) bool { return strings.TrimSpace(credit.Name) != "" }) {
+		return artists
+	}
+	var credits []artist
+	for name := range strings.SplitSeq(ugcArtist, ";") {
+		if name = strings.TrimSpace(name); name != "" {
+			credits = append(credits, artist{Name: name})
+		}
+	}
+	return credits
 }
 
 type catalogGenre struct {
