@@ -166,6 +166,7 @@ func writeCollectionCard(ctx context.Context, tx *sql.Tx, uid int64, item track,
 type collectionArchive struct {
 	latest track
 	saved  collectionCard
+	legacy bool
 }
 
 func (archive *collectionArchive) decode(latest, saved string) error {
@@ -174,6 +175,7 @@ func (archive *collectionArchive) decode(latest, saved string) error {
 	}
 	if saved == "null" { // A migrated card has no earlier per-field archive.
 		archive.saved = projectCollectionCard(archive.latest)
+		archive.legacy = true
 		return nil
 	}
 	return json.Unmarshal([]byte(saved), &archive.saved)
@@ -184,8 +186,13 @@ func (archive collectionArchive) differs(item track, card collectionCard) bool {
 		return false
 	}
 	previous := projectCollectionCard(archive.latest)
+	// Before the track list, snapshots did not retain album IDs or availability.
+	if archive.legacy {
+		previous.Album.ID = ""
+		card.Album.ID = ""
+	}
 	return card.collectionFacts != previous.collectionFacts || !slices.Equal(card.Artists, previous.Artists) ||
-		trackAvailability(item) != trackAvailability(archive.latest)
+		(!archive.legacy && trackAvailability(item) != trackAvailability(archive.latest))
 }
 
 func (s *libraryStore) collectionRows(ctx context.Context, uid int64) ([]collectionRow, error) {

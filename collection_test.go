@@ -244,12 +244,24 @@ func TestCollectionMigratesCatalogAndDoesNotTreatAnEmptyResultAsAChange(t *testi
 		"title": "Migrated track", "releaseYear": float64(1995), "missing": []any{"card"},
 		"saved": []any{"title", "album", "year"}, "availability": "unknown", "changed": nil,
 	})
+	available, unavailable := true, false
+	item.Available = &available
+	item.Albums[0].ID = "100"
 	snapshot.tracks = []track{item}
 	if err := store.saveLikes(t.Context(), snapshot, now.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	rows = collectionRows(t, call("GET", path, "owner", 200))
-	checkCollectionRow(t, rows["1"], map[string]any{"title": "Migrated track", "changed": nil, "saved": nil})
+	checkCollectionRow(t, rows["1"], map[string]any{
+		"title": "Migrated track", "changed": nil, "saved": nil, "availability": "available",
+		"album": map[string]any{"id": "100", "name": "Migrated album"},
+	})
+	snapshot.tracks[0].Available = &unavailable
+	if err := store.saveLikes(t.Context(), snapshot, now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rows = collectionRows(t, call("GET", path, "owner", 200))
+	checkCollectionRow(t, rows["1"], map[string]any{"availability": "unavailable", "changed": true})
 }
 
 func TestCollectionMigrationFitsStartupDeadlineForLargeLibrary(t *testing.T) {
