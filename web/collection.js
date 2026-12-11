@@ -11,7 +11,7 @@ const collectionFilters = {
 function collectionLink(kind, { id, name }) {
   const linked = /^[1-9]\d*$/.test(id || "");
   const node = document.createElement(linked ? "a" : "span");
-  if (linked) node.href = "https://music.yandex.ru/" + kind + "/" + id;
+  if (linked) setYandexLink(node, "https://music.yandex.ru/" + kind + "/" + id);
   node.textContent = name;
   return node;
 }
@@ -24,9 +24,7 @@ function collectionTrackLink(entry) {
   if (!entry.uploaded || !entry.title) return title;
   const link = document.createElement("a");
   link.textContent = entry.title;
-  link.href = "/api/collection/uploads/" + encodeURIComponent(entry.id);
-  link.target = "_blank";
-  link.rel = "noopener";
+  setYandexLink(link, "/api/collection/uploads/" + encodeURIComponent(entry.id));
   link.title = "Открыть плейлист в Яндекс Музыке";
   return link;
 }

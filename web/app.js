@@ -405,7 +405,7 @@ function renderMonthTracks(month, entries) {
     const details = document.createElement("div");
     details.className = "track-details";
     const title = document.createElement(entry.title ? "a" : "span");
-    if (entry.title) title.href = "https://music.yandex.ru/track/" + encodeURIComponent(entry.id);
+    if (entry.title) setYandexLink(title, "https://music.yandex.ru/track/" + encodeURIComponent(entry.id));
     title.textContent = entry.title || "Трек без метаданных";
     details.append(title);
     if (entry.artists?.length) {
@@ -570,7 +570,7 @@ async function startSyncLogin() {
     if (!active()) return;
     element("likes-sync-code").textContent = code.userCode;
     const verify = element("likes-sync-verify");
-    verify.href = code.verificationUrl;
+    setYandexLink(verify, code.verificationUrl);
     syncDevice.hidden = false;
     verify.focus();
     showSyncFeedback("Ждём подтверждения доступа на стороне Яндекса…");
@@ -630,7 +630,7 @@ async function startLogin() {
     const data = await api("login", "POST");
     if (current !== generation) return;
     element("code").textContent = data.userCode;
-    element("verify").href = data.verificationUrl;
+    setYandexLink(element("verify"), data.verificationUrl);
     login.hidden = true;
     device.hidden = false;
     status.textContent = "Ждём подтверждения на стороне Яндекса…";

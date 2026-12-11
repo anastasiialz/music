@@ -17,7 +17,7 @@ function historyAIBadge(label, caption = historyAILabels.get(label) || label) {
 function historyTrackLink({ id, title }) {
   const link = document.createElement("a");
   link.className = "history-track-link";
-  link.href = "https://music.yandex.ru/track/" + encodeURIComponent(id);
+  setYandexLink(link, "https://music.yandex.ru/track/" + encodeURIComponent(id));
   const label = document.createElement("span");
   label.className = "history-track-title";
   label.textContent = title || "Трек № " + id;
