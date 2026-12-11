@@ -238,20 +238,52 @@ func TestTrackReferencePrefersLocallyVerifiedAlbum(t *testing.T) {
 	}
 }
 
-func TestTrackReferenceDoesNotRetryBusyRecordingSearch(t *testing.T) {
-	searches := 0
-	client := mockYandex(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path != "/ws/2/recording" {
-			t.Fatalf("unexpected request to %s", r.URL)
-		}
-		searches++
-		return upstreamResult(503, "")
-	}).http
-	item := track{ID: "101", Title: "Test Song", DurationMS: 182500, Artists: []artist{{Name: "Test Artist"}}}
-	body := collectionRequester(t, referenceFixtureApp(t, client, item))("POST", "/api/collection/tracks/101/reference", "owner", 200)
-	result := decodeTrackReference(t, body)
-	if searches != 1 || !result.Unavailable || len(result.FailedSources) != 1 || result.FailedSources[0] != "MusicBrainz" {
-		t.Fatalf("expected one attempt and a reported provider failure, got %d searches and %s", searches, body)
+func TestTrackReferenceRetriesBusyRecordingSearch(t *testing.T) {
+	for _, example := range []struct {
+		name     string
+		statuses []int
+	}{
+		{name: "recovers on second attempt", statuses: []int{503, 200}},
+		{name: "recovers on third attempt", statuses: []int{429, 503, 200}},
+		{name: "stops after three attempts", statuses: []int{503, 503, 503}},
+		{name: "does not retry invalid request", statuses: []int{400}},
+	} {
+		t.Run(example.name, func(t *testing.T) {
+			t.Parallel()
+			var queries []string
+			client := mockYandex(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/ws/2/recording" {
+					return referenceFixtureResponse(t, r)
+				}
+				queries = append(queries, r.URL.RawQuery)
+				attempt := len(queries) - 1
+				if attempt >= len(example.statuses) {
+					t.Fatalf("unexpected repeat of the recording search: %v", queries)
+				}
+				if status := example.statuses[attempt]; status != 200 {
+					return upstreamResult(status, "")
+				}
+				return referenceFixtureResponse(t, r)
+			}).http
+			item := track{ID: "101", Title: "Test Song", DurationMS: 182500, Artists: []artist{{Name: "Test Artist"}}}
+			body := collectionRequester(t, referenceFixtureApp(t, client, item))("POST", "/api/collection/tracks/101/reference", "owner", 200)
+			if len(queries) != len(example.statuses) {
+				t.Fatalf("wanted %d attempts, got %v and %s", len(example.statuses), queries, body)
+			}
+			for _, query := range queries[1:] {
+				if query != queries[0] {
+					t.Fatalf("retry changed the recording search: %v", queries)
+				}
+			}
+			result := decodeTrackReference(t, body)
+			if example.statuses[len(example.statuses)-1] == 200 {
+				if result.Unavailable || len(result.Entries) == 0 {
+					t.Fatalf("expected the reference after recovery: %s", body)
+				}
+			} else if !result.Unavailable || len(result.FailedSources) != 1 || result.FailedSources[0] != "MusicBrainz" {
+				t.Fatalf("expected a reported provider failure: %s", body)
+			}
+		})
 	}
 }
 

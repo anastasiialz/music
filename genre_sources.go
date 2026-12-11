@@ -54,7 +54,8 @@ func (p *requestPacer) deferRequests(delay time.Duration) {
 	}
 }
 
-func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url.Values, attempts int) (io.ReadCloser, error) {
+func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url.Values) (io.ReadCloser, error) {
+	const maxAttempts = 3
 	endpoint += "?" + query.Encode()
 	for attempt := 0; ; attempt++ {
 		if err := s.rate.wait(ctx); err != nil {
@@ -72,7 +73,7 @@ func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url
 			return nil, fmt.Errorf("genre provider HTTP %d", resp.StatusCode)
 		}
 		s.rate.deferRequests(musicBrainzRetryDelay(resp.Header.Get("Retry-After"), attempt))
-		if attempt+1 >= attempts {
+		if attempt+1 == maxAttempts {
 			return nil, fmt.Errorf("genre provider HTTP %d", resp.StatusCode)
 		}
 	}
@@ -99,11 +100,7 @@ func musicBrainzRetryDelay(retryAfter string, attempt int) time.Duration {
 }
 
 func (s *musicBrainzClient) get(ctx context.Context, endpoint string, query url.Values, out any) error {
-	return s.getWithAttemptLimit(ctx, endpoint, query, out, 3)
-}
-
-func (s *musicBrainzClient) getWithAttemptLimit(ctx context.Context, endpoint string, query url.Values, out any, attempts int) error {
-	body, err := s.open(ctx, endpoint, query, attempts)
+	body, err := s.open(ctx, endpoint, query)
 	if err != nil {
 		return err
 	}

@@ -74,7 +74,7 @@ func (s *musicBrainzClient) findReferenceRecording(ctx context.Context, input re
 	}
 	err := s.getReferenceMusicBrainz(ctx, "/recording", url.Values{
 		"query": {query}, "limit": {"100"}, "fmt": {"json"},
-	}, &response, 1)
+	}, &response)
 	if err != nil || response.Count > len(response.Recordings) {
 		return referenceRecording{}, err
 	}
@@ -191,14 +191,14 @@ func (release referenceRelease) matchesReferenceAlbum(input referenceInput) bool
 
 func (s *musicBrainzClient) referenceEntity(ctx context.Context, path string, include string) (referenceEntity, error) {
 	var entity referenceEntity
-	err := s.getReferenceMusicBrainz(ctx, path, url.Values{"inc": {include}, "fmt": {"json"}}, &entity, 3)
+	err := s.getReferenceMusicBrainz(ctx, path, url.Values{"inc": {include}, "fmt": {"json"}}, &entity)
 	return entity, err
 }
 
-func (s *musicBrainzClient) getReferenceMusicBrainz(ctx context.Context, path string, query url.Values, out any, attempts int) error {
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+func (s *musicBrainzClient) getReferenceMusicBrainz(ctx context.Context, path string, query url.Values, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	return referenceSourceError(referenceMusicBrainz, s.getWithAttemptLimit(ctx, s.musicBrainzURL+path, query, out, attempts))
+	return referenceSourceError(referenceMusicBrainz, s.get(ctx, s.musicBrainzURL+path, query, out))
 }
 
 func (s *musicBrainzClient) trackReference(ctx context.Context, input referenceInput) (trackReference, error) {
@@ -240,7 +240,7 @@ func (s *musicBrainzClient) referenceThroughAlbum(ctx context.Context, input ref
 		Count  int
 		Groups []referenceEntity `json:"release-groups"`
 	}
-	err := s.getReferenceMusicBrainz(ctx, "/release-group", url.Values{"query": {query}, "limit": {"2"}, "fmt": {"json"}}, &response, 1)
+	err := s.getReferenceMusicBrainz(ctx, "/release-group", url.Values{"query": {query}, "limit": {"2"}, "fmt": {"json"}}, &response)
 	if err != nil || response.Count != 1 || len(response.Groups) != 1 {
 		return trackReference{}, err
 	}
