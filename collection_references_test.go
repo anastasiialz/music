@@ -15,7 +15,7 @@ const (
 	fixtureAlbum     = "fc5e74eb-0fdb-467e-8dfe-94f1c9f786b8"
 )
 
-func TestTrackReferenceSurvivesAlbumTypo(t *testing.T) {
+func TestTrackReferenceSurvivesAlbumTypoWithOneSearch(t *testing.T) {
 	root := t.TempDir()
 	store := openTestLibrary(t, root)
 	now := time.Now()
@@ -29,12 +29,14 @@ func TestTrackReferenceSurvivesAlbumTypo(t *testing.T) {
 	const recording = "85f0ac5d-4a03-4fe7-a2f2-21339fe85dec"
 	const artistID = "c9620f88-343b-4a58-8d3e-073955a2ea0d"
 	requests := 0
+	searches := 0
 	client := mockYandex(func(r *http.Request) (*http.Response, error) {
 		requests++
 		switch r.URL.Path {
 		case "/ws/2/recording":
-			if strings.Contains(r.URL.Query().Get("query"), `release:"Albmu"`) {
-				return upstreamResult(200, `{"count":0,"recordings":[]}`)
+			searches++
+			if query := r.URL.Query().Get("query"); query != `recording:"Test Song" AND artist:"Test Artist"` {
+				t.Fatalf("expected a search by track title and artist, got %s", query)
 			}
 			return upstreamResult(200, `{"count":1,"recordings":[{"id":"`+recording+`","title":"Test Song",
 				"length":182000,"artist-credit":[{"name":"Test Artist","artist":{"id":"`+artistID+`","name":"Test Artist"}}],
@@ -60,6 +62,9 @@ func TestTrackReferenceSurvivesAlbumTypo(t *testing.T) {
 	first := string(call("POST", path, "owner", 200))
 	if !strings.Contains(first, "https://musicbrainz.org/recording/"+recording) || strings.Contains(first, `"kind":"album"`) {
 		t.Fatalf("expected a recording reference without an unconfirmed album: %s", first)
+	}
+	if searches != 1 {
+		t.Fatalf("expected one recording search, got %d", searches)
 	}
 	if err := store.db.Close(); err != nil {
 		t.Fatal(err)
@@ -187,8 +192,8 @@ func TestTrackReferencePrefersISRC(t *testing.T) {
 	client := mockYandex(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
 		case "/ws/2/recording":
-			if got := r.URL.Query().Get("query"); got != `isrc:"USABC0100001"` {
-				t.Fatalf("want lookup by stable recording identifier, got %s", got)
+			if got := r.URL.Query().Get("query"); got != `(recording:"Test Song" AND artist:"Test Artist") OR isrc:"USABC0100001"` {
+				t.Fatalf("want one search with the title, artist and recording identifier, got %s", got)
 			}
 			return upstreamResult(200, `{"count":1,"recordings":[{"id":"`+fixtureRecording+`","title":"Test Song",
 				"artist-credit":[{"artist":{"name":"Test Artist"}}],"isrcs":[{"id":"USABC0100001"}]}]}`)
@@ -205,6 +210,48 @@ func TestTrackReferencePrefersISRC(t *testing.T) {
 	body := collectionRequester(t, a)("POST", "/api/collection/tracks/101/reference", "owner", 200)
 	if !strings.Contains(string(body), "https://musicbrainz.org/recording/"+fixtureRecording) {
 		t.Fatalf("expected the recording reference: %s", body)
+	}
+}
+
+func TestTrackReferencePrefersLocallyVerifiedAlbum(t *testing.T) {
+	const otherRecording = "0f379eb0-bed9-4cea-9c32-d8eddc6671f4"
+	searches := 0
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/ws/2/recording":
+			searches++
+			return upstreamResult(200, `{"count":2,"recordings":[
+				{"id":"`+otherRecording+`","title":"Test Song","length":182500,"artist-credit":[{"name":"Test Artist"}]},
+				{"id":"`+fixtureRecording+`","title":"Test Song","length":182000,"artist-credit":[{"name":"Test Artist"}],
+				 "releases":[{"title":"Album","date":"2001-02-03","release-group":{"id":"`+fixtureAlbum+`"}}]}]}`)
+		case "/ws/2/recording/" + fixtureRecording:
+			return upstreamResult(200, `{"relations":[]}`)
+		}
+		return referenceFixtureResponse(t, r)
+	}).http
+	item := track{ID: "101", Title: "Test Song", DurationMS: 182500,
+		Artists: []artist{{Name: "Test Artist"}}, Albums: []trackAlbum{{Title: "Album", Year: 2001}}}
+	body := collectionRequester(t, referenceFixtureApp(t, client, item))("POST", "/api/collection/tracks/101/reference", "owner", 200)
+	if searches != 1 || !strings.Contains(string(body), "https://musicbrainz.org/recording/"+fixtureRecording) ||
+		!strings.Contains(string(body), "https://musicbrainz.org/release-group/"+fixtureAlbum) {
+		t.Fatalf("expected the recording tied to the correct album after one search, got %d searches and %s", searches, body)
+	}
+}
+
+func TestTrackReferenceDoesNotRetryBusyRecordingSearch(t *testing.T) {
+	searches := 0
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/ws/2/recording" {
+			t.Fatalf("unexpected request to %s", r.URL)
+		}
+		searches++
+		return upstreamResult(503, "")
+	}).http
+	item := track{ID: "101", Title: "Test Song", DurationMS: 182500, Artists: []artist{{Name: "Test Artist"}}}
+	body := collectionRequester(t, referenceFixtureApp(t, client, item))("POST", "/api/collection/tracks/101/reference", "owner", 200)
+	result := decodeTrackReference(t, body)
+	if searches != 1 || !result.Unavailable || len(result.FailedSources) != 1 || result.FailedSources[0] != "MusicBrainz" {
+		t.Fatalf("expected one attempt and a reported provider failure, got %d searches and %s", searches, body)
 	}
 }
 

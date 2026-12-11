@@ -3,9 +3,9 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,13 +28,14 @@ type referenceRelease struct {
 }
 
 type referenceRecording struct {
-	ID             string             `json:"id"`
-	Title          string             `json:"title"`
-	Length         int                `json:"length"`
-	FirstRelease   string             `json:"first-release-date"`
-	Disambiguation string             `json:"disambiguation"`
-	Credits        []referenceCredit  `json:"artist-credit"`
-	Releases       []referenceRelease `json:"releases"`
+	ID             string                `json:"id"`
+	ISRCs          []struct{ ID string } `json:"isrcs"`
+	Title          string                `json:"title"`
+	Length         int                   `json:"length"`
+	FirstRelease   string                `json:"first-release-date"`
+	Disambiguation string                `json:"disambiguation"`
+	Credits        []referenceCredit     `json:"artist-credit"`
+	Releases       []referenceRelease    `json:"releases"`
 }
 
 type referenceEntity struct {
@@ -60,76 +61,82 @@ func referenceTerm(field, value string) string {
 }
 
 func (s *musicBrainzClient) findReferenceRecording(ctx context.Context, input referenceInput) (referenceRecording, error) {
-	match, err := s.referenceByISRC(ctx, input)
-	if err != nil || match.ID != "" {
-		return match, err
-	}
 	query := referenceTerm("recording", input.Title) + " AND " + referenceTerm("artist", input.Artists[0])
-	if input.Duration > 0 {
-		query += fmt.Sprintf(" AND dur:[%d TO %d]", max(0, input.Duration-3000), input.Duration+3000)
-	}
-	if input.Album != "" && input.Year > 0 {
-		releaseQuery := query + " AND " + referenceTerm("release", input.Album)
-		match, err := s.searchReferenceRecordings(ctx, releaseQuery, func(candidate referenceRecording) bool {
-			return candidate.matches(input, true)
-		})
-		if err != nil || match.ID != "" {
-			return match, err
-		}
-	}
-	return s.searchReferenceRecordings(ctx, query, func(candidate referenceRecording) bool {
-		return candidate.matches(input, false)
-	})
-}
-
-func (s *musicBrainzClient) referenceByISRC(ctx context.Context, input referenceInput) (referenceRecording, error) {
 	isrc := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(input.ISRC))
-	if !isrcPattern.MatchString(isrc) {
-		return referenceRecording{}, nil
+	if isrcPattern.MatchString(isrc) {
+		query = "(" + query + ") OR " + referenceTerm("isrc", isrc)
+	} else {
+		isrc = ""
 	}
-	return s.searchReferenceRecordings(ctx, referenceTerm("isrc", isrc), func(candidate referenceRecording) bool {
-		return sameReferenceCredits(candidate.Credits, input.Artists) &&
-			(textKey(candidate.Title) == textKey(input.Title) || sameReferenceTitle(candidate, input))
-	})
-}
-
-func (s *musicBrainzClient) searchReferenceRecordings(ctx context.Context, query string, matches func(referenceRecording) bool) (referenceRecording, error) {
 	var response struct {
 		Count      int
 		Recordings []referenceRecording
 	}
-	const limit = 25
 	err := s.getReferenceMusicBrainz(ctx, "/recording", url.Values{
-		"query": {query}, "limit": {strconv.Itoa(limit)}, "fmt": {"json"},
-	}, &response)
+		"query": {query}, "limit": {"100"}, "fmt": {"json"},
+	}, &response, 1)
 	if err != nil || response.Count > len(response.Recordings) {
 		return referenceRecording{}, err
 	}
-	var match referenceRecording
-	for _, candidate := range response.Recordings {
-		if !musicBrainzID.MatchString(candidate.ID) || !matches(candidate) {
-			continue
-		}
-		if match.ID != "" && match.ID != candidate.ID {
-			return referenceRecording{}, nil
-		}
-		match = candidate
-	}
-	return match, nil
+	return selectReferenceRecording(response.Recordings, input, isrc), nil
 }
 
-func (recording referenceRecording) matches(input referenceInput, requireAlbum bool) bool {
-	if !sameReferenceTitle(recording, input) || !sameReferenceCredits(recording.Credits, input.Artists) {
-		return false
+func selectReferenceRecording(candidates []referenceRecording, input referenceInput, isrc string) referenceRecording {
+	var match referenceRecording
+	best, ambiguous := noRecordingMatch, false
+	for _, candidate := range candidates {
+		if !musicBrainzID.MatchString(candidate.ID) {
+			continue
+		}
+		quality := candidate.matchQuality(input, isrc)
+		if quality == noRecordingMatch {
+			continue
+		}
+		if quality > best {
+			match, best, ambiguous = candidate, quality, false
+		} else if quality == best && match.ID != candidate.ID {
+			ambiguous = true
+		}
 	}
-	hasAlbum := referenceAlbumID(recording.Releases, input) != ""
-	if requireAlbum && !hasAlbum {
-		return false
+	if ambiguous {
+		return referenceRecording{}
 	}
-	if input.Duration > 0 && recording.Length > 0 {
-		return max(input.Duration-recording.Length, recording.Length-input.Duration) <= 3000
+	return match
+}
+
+const (
+	noRecordingMatch = iota
+	matchByDuration
+	matchByAlbum
+	matchByISRC
+)
+
+func (recording referenceRecording) matchQuality(input referenceInput, isrc string) int {
+	if !sameReferenceCredits(recording.Credits, input.Artists) {
+		return noRecordingMatch
 	}
-	return hasAlbum
+	if recording.matchesISRC(input, isrc) {
+		return matchByISRC
+	}
+	if !sameReferenceTitle(recording, input) {
+		return noRecordingMatch
+	}
+	knownDuration := input.Duration > 0 && recording.Length > 0
+	if knownDuration && max(input.Duration-recording.Length, recording.Length-input.Duration) > 3000 {
+		return noRecordingMatch
+	}
+	if referenceAlbumID(recording.Releases, input) != "" {
+		return matchByAlbum
+	}
+	if knownDuration {
+		return matchByDuration
+	}
+	return noRecordingMatch
+}
+
+func (recording referenceRecording) matchesISRC(input referenceInput, isrc string) bool {
+	return isrc != "" && (textKey(recording.Title) == textKey(input.Title) || sameReferenceTitle(recording, input)) &&
+		slices.ContainsFunc(recording.ISRCs, func(candidate struct{ ID string }) bool { return candidate.ID == isrc })
 }
 
 func sameReferenceTitle(recording referenceRecording, input referenceInput) bool {
@@ -184,14 +191,14 @@ func (release referenceRelease) matchesReferenceAlbum(input referenceInput) bool
 
 func (s *musicBrainzClient) referenceEntity(ctx context.Context, path string, include string) (referenceEntity, error) {
 	var entity referenceEntity
-	err := s.getReferenceMusicBrainz(ctx, path, url.Values{"inc": {include}, "fmt": {"json"}}, &entity)
+	err := s.getReferenceMusicBrainz(ctx, path, url.Values{"inc": {include}, "fmt": {"json"}}, &entity, 3)
 	return entity, err
 }
 
-func (s *musicBrainzClient) getReferenceMusicBrainz(ctx context.Context, path string, query url.Values, out any) error {
+func (s *musicBrainzClient) getReferenceMusicBrainz(ctx context.Context, path string, query url.Values, out any, attempts int) error {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	return referenceSourceError(referenceMusicBrainz, s.get(ctx, s.musicBrainzURL+path, query, out))
+	return referenceSourceError(referenceMusicBrainz, s.getWithAttemptLimit(ctx, s.musicBrainzURL+path, query, out, attempts))
 }
 
 func (s *musicBrainzClient) trackReference(ctx context.Context, input referenceInput) (trackReference, error) {
@@ -233,7 +240,7 @@ func (s *musicBrainzClient) referenceThroughAlbum(ctx context.Context, input ref
 		Count  int
 		Groups []referenceEntity `json:"release-groups"`
 	}
-	err := s.getReferenceMusicBrainz(ctx, "/release-group", url.Values{"query": {query}, "limit": {"2"}, "fmt": {"json"}}, &response)
+	err := s.getReferenceMusicBrainz(ctx, "/release-group", url.Values{"query": {query}, "limit": {"2"}, "fmt": {"json"}}, &response, 1)
 	if err != nil || response.Count != 1 || len(response.Groups) != 1 {
 		return trackReference{}, err
 	}

@@ -54,17 +54,13 @@ func (p *requestPacer) deferRequests(delay time.Duration) {
 	}
 }
 
-func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url.Values) (io.ReadCloser, error) {
+func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url.Values, attempts int) (io.ReadCloser, error) {
+	endpoint += "?" + query.Encode()
 	for attempt := 0; ; attempt++ {
 		if err := s.rate.wait(ctx); err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+query.Encode(), nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", s.musicBrainzUserAgent)
-		resp, err := s.http.Do(req)
+		resp, err := s.requestMusicBrainz(ctx, endpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -75,23 +71,39 @@ func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url
 		if resp.StatusCode != 429 && resp.StatusCode != 503 {
 			return nil, fmt.Errorf("genre provider HTTP %d", resp.StatusCode)
 		}
-		delay := time.Duration(2<<attempt) * time.Second
-		if value := resp.Header.Get("Retry-After"); value != "" {
-			if seconds, err := time.ParseDuration(value + "s"); err == nil {
-				delay = max(delay, seconds)
-			} else if until, err := http.ParseTime(value); err == nil {
-				delay = max(delay, time.Until(until))
-			}
-		}
-		s.rate.deferRequests(delay)
-		if attempt == 2 {
+		s.rate.deferRequests(musicBrainzRetryDelay(resp.Header.Get("Retry-After"), attempt))
+		if attempt+1 >= attempts {
 			return nil, fmt.Errorf("genre provider HTTP %d", resp.StatusCode)
 		}
 	}
 }
 
+func (s *musicBrainzClient) requestMusicBrainz(ctx context.Context, endpoint string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", s.musicBrainzUserAgent)
+	return s.http.Do(req)
+}
+
+func musicBrainzRetryDelay(retryAfter string, attempt int) time.Duration {
+	delay := time.Duration(2<<attempt) * time.Second
+	if seconds, err := time.ParseDuration(retryAfter + "s"); err == nil {
+		return max(delay, seconds)
+	}
+	if until, err := http.ParseTime(retryAfter); err == nil {
+		return max(delay, time.Until(until))
+	}
+	return delay
+}
+
 func (s *musicBrainzClient) get(ctx context.Context, endpoint string, query url.Values, out any) error {
-	body, err := s.open(ctx, endpoint, query)
+	return s.getWithAttemptLimit(ctx, endpoint, query, out, 3)
+}
+
+func (s *musicBrainzClient) getWithAttemptLimit(ctx context.Context, endpoint string, query url.Values, out any, attempts int) error {
+	body, err := s.open(ctx, endpoint, query, attempts)
 	if err != nil {
 		return err
 	}
