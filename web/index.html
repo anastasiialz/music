@@ -8,7 +8,6 @@
   <script src="/yearly.js" defer></script>
   <script src="/history.js" defer></script>
   <script src="/collection.js" defer></script>
-  <script src="/duplicates.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -50,7 +49,6 @@
     </section>
     <div id="library-tabs" class="library-tabs" role="tablist" aria-label="Разделы фонотеки" hidden>
       <button id="collection-tab" class="button secondary" type="button" role="tab" aria-controls="collection" aria-selected="true">Коллекция</button>
-      <button id="duplicates-tab" class="button secondary" type="button" role="tab" aria-controls="duplicates" aria-selected="false" tabindex="-1">Дубли</button>
       <button id="history-tab" class="button secondary" type="button" role="tab" aria-controls="listening-history" aria-selected="false" tabindex="-1">История прослушиваний</button>
     </div>
     <div id="collection" role="tabpanel" aria-labelledby="collection-tab" tabindex="0" hidden>
@@ -188,25 +186,13 @@
           <button type="button" class="button secondary" data-filter="liked" aria-controls="collection-track-list" aria-pressed="true">Мне нравится</button>
           <button type="button" class="button secondary" data-filter="ai" aria-controls="collection-track-list" aria-pressed="false">С меткой ИИ</button>
           <button type="button" class="button secondary" data-filter="uploaded" aria-controls="collection-track-list" aria-pressed="false">Личные загрузки</button>
+          <button type="button" class="button secondary" data-filter="duplicates" aria-controls="collection-track-list" aria-pressed="false">Дубли</button>
           <button type="button" class="button secondary" data-filter="attention" aria-controls="collection-track-list" aria-pressed="false">Требуют внимания</button>
         </div>
         <p id="collection-tracks-status" class="note" role="status"></p>
         <button id="collection-tracks-retry" class="button secondary" type="button" hidden>Повторить загрузку треков</button>
         <ul id="collection-track-list" class="history-tracks" aria-labelledby="collection-tracks-title"></ul>
         <button id="collection-tracks-more" class="button secondary" type="button" hidden>Показать ещё треки</button>
-      </section>
-    </div>
-    <div id="duplicates" role="tabpanel" aria-labelledby="duplicates-tab" tabindex="0" hidden>
-      <section class="panel" aria-labelledby="duplicates-title">
-        <div class="history-feed-header">
-          <div>
-            <h2 id="duplicates-title">Дубли треков</h2>
-            <p class="note">Переиздания, ремиксы и другие версии треков из «Мне нравится».</p>
-          </div>
-          <button id="duplicates-reload" class="button secondary" type="button">Обновить</button>
-        </div>
-        <p id="duplicates-status" class="note" role="status"></p>
-        <ul id="duplicate-groups" class="duplicate-groups" aria-label="Группы дублей"></ul>
       </section>
     </div>
     <div id="listening-history" class="history-view" role="tabpanel" aria-labelledby="history-tab" tabindex="0" hidden>

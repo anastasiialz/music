@@ -13,9 +13,8 @@ const retry = element("retry");
 const dashboard = element("dashboard");
 const libraryTabs = element("library-tabs");
 const collectionTab = element("collection-tab");
-const duplicatesTab = element("duplicates-tab");
 const historyTab = element("history-tab");
-const tabs = [collectionTab, duplicatesTab, historyTab];
+const tabs = [collectionTab, historyTab];
 const syncPanel = element("likes-sync");
 const syncDevice = element("likes-sync-device");
 const syncEnable = element("likes-sync-enable");
@@ -77,10 +76,6 @@ const likedTracks = createCollectionTracks({
   loadEntries: (signal) => api("collection/tracks", "GET", signal),
   onUnauthorized: showLogin,
 });
-const duplicateTracks = createDuplicateTracks({
-  load: (signal) => api("collection/duplicates", "GET", signal),
-  onUnauthorized: showLogin,
-});
 
 function selectLibraryTab(tab, updateHash = false) {
   if (libraryTabs.hidden) return;
@@ -97,12 +92,15 @@ function selectLibraryTab(tab, updateHash = false) {
   listeningHistory.activate(showHistory);
   listeningStats.activate(showHistory);
   likedTracks.activate(tab === collectionTab);
-  duplicateTracks.activate(tab === duplicatesTab);
 }
 
 function selectTabFromHash() {
   const target = tabs.find((tab) => "#" + tab.getAttribute("aria-controls") === location.hash);
   selectLibraryTab(target || collectionTab);
+  if (location.hash === "#duplicates" && !libraryTabs.hidden) {
+    likedTracks.selectFilter("duplicates");
+    element("collection-tracks").scrollIntoView();
+  }
 }
 
 function showProfile(profile = {}) {
@@ -128,7 +126,6 @@ function showLogin(message = "") {
   listeningHistory.reset();
   listeningStats.reset();
   likedTracks.reset();
-  duplicateTracks.reset();
   hideSync();
   device.hidden = true;
   dashboard.hidden = true;

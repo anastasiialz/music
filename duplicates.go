@@ -3,40 +3,15 @@ package main
 import (
 	"cmp"
 	"maps"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-type duplicateTrack struct {
-	ID          string      `json:"id"`
-	Title       string      `json:"title"`
-	Version     string      `json:"version,omitempty"`
-	Album       savedArtist `json:"album,omitzero"`
-	ReleaseYear int         `json:"releaseYear,omitempty"`
-	Uploaded    bool        `json:"uploaded,omitempty"`
-}
-
 type duplicateGroup struct {
-	Title  string           `json:"title"`
-	Artist string           `json:"artist"`
-	Tracks []duplicateTrack `json:"tracks"`
-}
-
-func (a *app) collectionDuplicates(w http.ResponseWriter, r *http.Request) {
-	_, uid, _ := a.librarySession(w, r)
-	if uid == 0 {
-		return
-	}
-	entries, err := a.libraryStore.collectionRows(r.Context(), uid)
-	if err != nil {
-		problem(w, http.StatusInternalServerError, "Не удалось прочитать сохранённые треки.")
-		return
-	}
-	respond(w, http.StatusOK, struct {
-		Groups []duplicateGroup `json:"groups"`
-	}{findDuplicates(entries)})
+	Title    string   `json:"title"`
+	Artist   string   `json:"artist"`
+	TrackIDs []string `json:"trackIds"`
 }
 
 type duplicateKey struct{ title, artist string }
@@ -53,10 +28,7 @@ func findDuplicates(entries []collectionRow) []duplicateGroup {
 		key := duplicateKey{normalizeDuplicateText(title), normalizeDuplicateText(artist)}
 		group := groups[key]
 		group.Title, group.Artist = title, artist
-		group.Tracks = append(group.Tracks, duplicateTrack{
-			ID: entry.ID, Title: entry.Title, Version: entry.Version, Album: entry.Album,
-			ReleaseYear: entry.ReleaseYear, Uploaded: entry.Uploaded,
-		})
+		group.TrackIDs = append(group.TrackIDs, entry.ID)
 		groups[key] = group
 	}
 	return sortedDuplicates(groups)
@@ -69,7 +41,7 @@ func sortedDuplicates(groups map[duplicateKey]duplicateGroup) []duplicateGroup {
 	duplicates := []duplicateGroup{}
 	for _, key := range keys {
 		group := groups[key]
-		if len(group.Tracks) > 1 {
+		if len(group.TrackIDs) > 1 {
 			duplicates = append(duplicates, group)
 		}
 	}

@@ -88,7 +88,7 @@ function collectionTrackHeading(entry) {
   return heading;
 }
 
-function renderCollectionTrack(entry) {
+function renderCollectionTrack(entry, extra = []) {
   const row = document.createElement("li");
   const details = document.createElement("div");
   details.className = "collection-track-details history-track-text";
@@ -96,7 +96,7 @@ function renderCollectionTrack(entry) {
   if (entry.title || entry.artists?.length || entry.album || entry.releaseYear || entry.coverUrl) {
     row.append(historyTrackCover(entry));
     details.append(collectionTrackMeta(entry));
-    const status = collectionTrackStatus(entry);
+    const status = [collectionTrackStatus(entry), ...extra].filter(Boolean).join(" · ");
     if (status) {
       const note = document.createElement("span");
       note.className = "history-track-meta";
@@ -108,6 +108,26 @@ function renderCollectionTrack(entry) {
   return row;
 }
 
+function renderCollectionDuplicateGroup(group) {
+  const item = document.createElement("li");
+  item.className = "collection-duplicate-group";
+  const heading = document.createElement("h3");
+  heading.textContent = group.title + " · " + group.artist;
+  const versions = document.createElement("ul");
+  versions.className = "history-tracks";
+  for (const entry of group.tracks) {
+    const version = entry.version && !entry.title.toLowerCase().includes(entry.version.toLowerCase()) ? entry.version : "";
+    versions.append(renderCollectionTrack(entry, [version, entry.uploaded && "Личная загрузка"]));
+  }
+  item.append(heading, versions);
+  return item;
+}
+
+function collectionDuplicateGroups(entries, groups) {
+  const byID = new Map(entries.map((entry) => [entry.id, entry]));
+  return groups.map((group) => ({ ...group, tracks: group.trackIds.map((id) => byID.get(id)) }));
+}
+
 function createCollectionTracks({ loadEntries, onUnauthorized }) {
   const list = document.getElementById("collection-track-list");
   const filters = document.querySelectorAll("#collection-track-filters button");
@@ -117,23 +137,26 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
   const pageSize = 50;
   const count = new Intl.NumberFormat("ru-RU");
   let active = false;
-  let request, timer, entries, drawn;
+  let request, timer, entries, duplicateGroups, drawn;
   let limit = pageSize;
   let activeFilter = "liked";
 
   function render() {
     if (!entries) return;
-    const matches = entries.filter(collectionFilters[activeFilter]);
+    const grouped = activeFilter === "duplicates";
+    const matches = grouped ? collectionDuplicateGroups(entries, duplicateGroups) : entries.filter(collectionFilters[activeFilter]);
     const visible = matches.slice(0, limit);
     const next = JSON.stringify(visible);
     if (next !== drawn) {
-      list.replaceChildren(...visible.map(renderCollectionTrack));
+      const rows = visible.map((entry) => grouped ? renderCollectionDuplicateGroup(entry) : renderCollectionTrack(entry));
+      list.replaceChildren(...rows);
       drawn = next;
     }
     more.hidden = matches.length <= limit;
     const total = count.format(matches.length);
-    status.textContent = matches.length ? "Показано " + count.format(visible.length) + " из " + total + "." :
-      entries.length ? "Нет треков для этого фильтра." : "Сохранённых треков пока нет.";
+    const prefix = grouped ? "Показано групп " : "Показано ";
+    status.textContent = matches.length ? prefix + count.format(visible.length) + " из " + total + "." :
+      entries.length ? (grouped ? "Дубли не найдены." : "Нет треков для этого фильтра.") : "Сохранённых треков пока нет.";
   }
 
   function stop() {
@@ -153,6 +176,7 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
       if (controller.signal.aborted) return;
       retry.hidden = true;
       entries = data.entries;
+      duplicateGroups = data.duplicateGroups || [];
       if (!list.contains(document.activeElement)) render();
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -190,6 +214,7 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
   });
   return {
     refresh,
+    selectFilter,
     activate(next) {
       if (active === next) return;
       active = next;
@@ -199,7 +224,7 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
     reset() {
       active = false;
       stop();
-      entries = drawn = undefined;
+      entries = duplicateGroups = drawn = undefined;
       selectFilter("liked");
       list.replaceChildren();
       status.textContent = "";

@@ -121,8 +121,9 @@ func (a *app) collectionTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, struct {
-		Entries []collectionRow `json:"entries"`
-	}{entries})
+		Entries         []collectionRow  `json:"entries"`
+		DuplicateGroups []duplicateGroup `json:"duplicateGroups"`
+	}{entries, findDuplicates(entries)})
 }
 
 func (s *libraryStore) fetchLikes(ctx context.Context, y yandex, token string, uid int64) (librarySnapshot, error) {

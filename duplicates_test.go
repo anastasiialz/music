@@ -9,7 +9,7 @@ import (
 )
 
 func TestCollectionFindsVersionsOnlyAmongCurrentLikes(t *testing.T) {
-	const path = "/api/collection/duplicates"
+	const path = "/api/collection/tracks"
 	store := openTestLibrary(t, t.TempDir())
 	now := time.Now()
 	if err := store.saveLikes(t.Context(), librarySnapshot{
@@ -47,14 +47,11 @@ func TestCollectionFindsVersionsOnlyAmongCurrentLikes(t *testing.T) {
 	call := collectionRequester(t, a)
 	call("GET", path, "", 401)
 	var body struct {
-		Groups []struct {
-			Title  string
-			Tracks []struct {
-				ID, Title, Version string
-				Uploaded           bool
-				Album              savedArtist
-			}
-		}
+		Entries []collectionRow
+		Groups  []struct {
+			Title    string
+			TrackIDs []string
+		} `json:"duplicateGroups"`
 	}
 	if err := json.Unmarshal(call("GET", path, "other", 200), &body); err != nil || body.Groups == nil || len(body.Groups) != 0 {
 		t.Fatalf("another account should receive an empty list: %+v, %v", body, err)
@@ -62,19 +59,22 @@ func TestCollectionFindsVersionsOnlyAmongCurrentLikes(t *testing.T) {
 	if err := json.Unmarshal(call("GET", path, "owner", 200), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Groups) != 1 || body.Groups[0].Title != "Night Run" || len(body.Groups[0].Tracks) != 5 {
-		t.Fatalf("want one group of five current versions: %+v", body)
+	if len(body.Groups) != 1 || body.Groups[0].Title != "Night Run" || len(body.Groups[0].TrackIDs) != 5 {
+		t.Fatalf("want one group of five current versions: %+v", body.Groups)
 	}
-	for i, item := range body.Groups[0].Tracks[:4] {
-		want := tracks[i]
-		if item.ID != string(want.ID) || item.Title == "" {
-			t.Fatalf("version %d: %+v", i, item)
+	byID := make(map[string]collectionRow, len(body.Entries))
+	for _, item := range body.Entries {
+		byID[item.ID] = item
+	}
+	for i, id := range body.Groups[0].TrackIDs[:4] {
+		if id != string(tracks[i].ID) || byID[id].Title == "" {
+			t.Fatalf("version %d: %+v", i, byID[id])
 		}
 	}
-	if body.Groups[0].Tracks[1].Album.Name != "Reissue" || body.Groups[0].Tracks[2].Title != "Night Run - DJ Example Remix" {
-		t.Fatalf("expected the labels of the individual versions: %+v", body)
+	if byID["102"].Album.Name != "Reissue" || byID["103"].Title != "Night Run - DJ Example Remix" {
+		t.Fatalf("expected the labels of the individual versions: %+v, %+v", byID["102"], byID["103"])
 	}
-	if edit, personal := body.Groups[0].Tracks[3], body.Groups[0].Tracks[4]; edit.Version != "Radio Edit" || personal.ID != upload || !personal.Uploaded {
+	if edit, personal := byID["104"], byID[body.Groups[0].TrackIDs[4]]; edit.Version != "Radio Edit" || personal.ID != upload || !personal.Uploaded {
 		t.Fatalf("expected the radio edit and personal copy: %+v, %+v", edit, personal)
 	}
 }
