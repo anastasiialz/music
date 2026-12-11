@@ -45,7 +45,7 @@ func TestHistoryPageRequiresSessionAndKeepsAccountBoundaries(t *testing.T) {
 		switch ids := r.Form.Get("track-ids"); ids {
 		case "10,20":
 			return upstreamResult(200, `{"result":[{"id":10,"title":"  A track  ",
-				"albums":[{"coverUri":"avatars.yandex.net/get-music-content/1/album/%%"}],
+				"albums":[{"coverUri":"avatars.yandex.net/get-music-content/1/album/%%","year":2022},{"releaseDate":"1989-05-06"}],
 				"artists":[{"name":"A band"},{"name":"A band"}]}]}`)
 		case "20,30", "99":
 			return upstreamResult(503, "")
@@ -96,12 +96,12 @@ func TestHistoryPageRequiresSessionAndKeepsAccountBoundaries(t *testing.T) {
 	for _, entry := range first.Entries[:historyPageSize-1] {
 		if entry.ID != "10" || entry.Day != newer || entry.Source != "playlist" ||
 			entry.Title != "A track" || strings.Join(entry.Artists, ",") != "A band" ||
-			entry.CoverURL != "https://avatars.yandex.net/get-music-content/1/album/200x200" {
+			entry.CoverURL != "https://avatars.yandex.net/get-music-content/1/album/200x200" || entry.ReleaseYear != 1989 {
 			t.Fatalf("unexpected catalog entry: %+v", entry)
 		}
 	}
 	last := first.Entries[historyPageSize-1]
-	if last.ID != "20" || last.Title != "" || last.Source != "wave" || last.CoverURL != "" {
+	if last.ID != "20" || last.Title != "" || last.Source != "wave" || last.CoverURL != "" || last.ReleaseYear != 0 {
 		t.Fatalf("a track missing from the catalog must be retained: %+v", last)
 	}
 	more := call("first", "?before="+url.QueryEscape(first.NextCursor), 200)
@@ -112,5 +112,67 @@ func TestHistoryPageRequiresSessionAndKeepsAccountBoundaries(t *testing.T) {
 	other := call("other", "", 200)
 	if len(other.Entries) != 1 || other.Entries[0].ID != "99" || other.NextCursor != "" || catalogRequests != 3 {
 		t.Fatalf("other account should see only its own listening: %+v", other)
+	}
+}
+
+func TestHistoryTrackAIUsageUsesOnlyYandexCredits(t *testing.T) {
+	calls := make(map[string]int)
+	y := mockYandex(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+			t.Fatalf("expected a public request for catalog credits: %s %s", r.Method, r.URL.Path)
+		}
+		calls[r.URL.Path]++
+		switch r.URL.Path {
+		case "/tracks/10/credits":
+			return upstreamResult(200, `{"result":{"credits":[{"title":"Использование ИИ","value":"Возможно, трек создан с использованием ИИ"}]}}`)
+		case "/tracks/20/credits":
+			return upstreamResult(200, `{"result":{"credits":[{"title":"Исполнитель","value":"AI band"}]}}`)
+		case "/tracks/30/credits":
+			if calls[r.URL.Path] == 1 {
+				return upstreamResult(503, "")
+			}
+			return upstreamResult(200, `{"result":{"credits":[{"title":" AI use ","value":"Track was partly made with AI"}]}}`)
+		default:
+			t.Fatalf("unexpected catalog request: %s", r.URL.Path)
+			return nil, nil
+		}
+	})
+	a := &app{yandex: y, sessions: map[string]*loginSession{
+		"session": {uid: 42, token: "test", expiresAt: time.Now().Add(time.Hour)},
+	}}
+	handler := a.handler()
+	check := func(id string, signedIn bool, status int, want string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/listening-history/ai/"+id, nil)
+		if signedIn {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: "session"})
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("got HTTP %d, want %d: %s", w.Code, status, w.Body)
+		}
+		if status != http.StatusOK {
+			return
+		}
+		var result struct{ Label string }
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Label != want {
+			t.Fatalf("got label %q, want %q", result.Label, want)
+		}
+	}
+
+	check("10", false, 401, "")
+	check("invalid", true, 400, "")
+	check("10", true, 200, "Возможно, трек создан с использованием ИИ")
+	check("10:100", true, 200, "Возможно, трек создан с использованием ИИ")
+	check("20", true, 200, "")
+	check("20", true, 200, "")
+	check("30", true, 502, "")
+	check("30", true, 200, "Track was partly made with AI")
+	if calls["/tracks/10/credits"] != 1 || calls["/tracks/20/credits"] != 1 || calls["/tracks/30/credits"] != 2 {
+		t.Fatalf("unexpected catalog lookup counts: %v", calls)
 	}
 }

@@ -11,7 +11,7 @@ function historyTrackLink({ id, title }) {
   return link;
 }
 
-function createListeningHistory({ loadPage, onUnauthorized }) {
+function createListeningHistory({ loadPage, loadAIUsage, onUnauthorized }) {
   const feed = document.getElementById("history-feed");
   const status = document.getElementById("history-feed-status");
   const more = document.getElementById("history-more");
@@ -24,6 +24,37 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
     ["track", "Трек"],
     ["wave", "Моя волна"],
   ]);
+  const aiLabels = new Map([
+    ["Трек полностью создан с использованием ИИ", "Создан с ИИ"],
+    ["Трек частично создан с использованием ИИ", "Частично ИИ"],
+    ["Возможно, трек создан с использованием ИИ", "Возможно, ИИ"],
+  ]);
+  const aiLookups = new Map();
+  let aiController = new AbortController();
+  const aiObserver = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !target.isConnected) continue;
+      aiObserver.unobserve(target);
+      const id = target.dataset.trackId;
+      if (!id) continue;
+      delete target.dataset.trackId;
+      let result = aiLookups.get(id);
+      if (!result) {
+        result = loadAIUsage(id, aiController.signal);
+        aiLookups.set(id, result);
+      }
+      result.then(({ label }) => {
+        if (!label || !target.isConnected) return;
+        const badge = document.createElement("span");
+        badge.className = "history-track-ai";
+        badge.textContent = aiLabels.get(label) || label;
+        badge.title = label;
+        target.append(badge);
+      }, () => {
+        if (aiLookups.get(id) === result) aiLookups.delete(id);
+      });
+    }
+  });
   let active = false;
   let pending = false;
   let loaded = false;
@@ -36,6 +67,7 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
   let list;
 
   function clearFeed() {
+    aiObserver.disconnect();
     feed.replaceChildren();
     day = list = undefined;
   }
@@ -62,12 +94,16 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
       firstLink ??= link;
       const details = document.createElement("span");
       details.className = "history-track-text";
-      details.append(link.firstElementChild);
-      if (entry.artists?.length) {
-        const artists = document.createElement("span");
-        artists.className = "history-track-artists";
-        artists.textContent = entry.artists.join(", ");
-        details.append(artists);
+      const heading = document.createElement("span");
+      heading.className = "history-track-heading";
+      heading.append(link.firstElementChild);
+      details.append(heading);
+      const meta = [entry.artists?.join(", "), entry.releaseYear].filter(Boolean);
+      if (meta.length) {
+        const subtitle = document.createElement("span");
+        subtitle.className = "history-track-meta";
+        subtitle.textContent = meta.join(" · ");
+        details.append(subtitle);
       }
       link.append(historyTrackCover(entry), details);
       row.append(link);
@@ -78,6 +114,10 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
         row.append(source);
       }
       list.append(row);
+      if (/^\d+(?::\d+)?$/.test(entry.id)) {
+        heading.dataset.trackId = entry.id.split(":")[0];
+        aiObserver.observe(heading);
+      }
     }
     return firstLink;
   }
@@ -138,6 +178,9 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
     },
     reset() {
       ++request;
+      aiController.abort();
+      aiController = new AbortController();
+      aiLookups.clear();
       active = pending = loaded = false;
       pages = 0;
       cursor = latestImport = shownImport = undefined;

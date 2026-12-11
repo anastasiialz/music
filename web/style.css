@@ -101,8 +101,10 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .history-tracks .history-track-link { display: flex; flex: 1 1 10rem; align-items: center; gap: 10px; min-height: 44px; min-width: 0; padding: 5px 0; color: inherit; text-decoration: none; }
 .history-tracks .history-track-link:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; border-radius: 6px; }
 .history-track-text { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.history-track-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px; }
 .history-track-title { text-decoration: underline; text-decoration-color: var(--lavender); }
-.history-track-source, .history-track-artists { color: var(--muted); font-size: .875rem; }
+.history-track-source, .history-track-meta { color: var(--muted); font-size: .875rem; }
+.history-track-ai { border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; color: var(--lavender); font-size: .75rem; line-height: 1.5; }
 #history-more { margin-top: 16px; }
 .rank { padding: 0; margin: 0; list-style: none; display: grid; gap: 13px; }
 .rank-row { display: flex; gap: 12px; justify-content: space-between; }

@@ -64,6 +64,7 @@ async function api(path, method = "GET", signal) {
 
 const listeningHistory = createListeningHistory({
   loadPage: (cursor) => api("listening-history" + (cursor ? "?before=" + encodeURIComponent(cursor) : "")),
+  loadAIUsage: (id, signal) => api("listening-history/ai/" + encodeURIComponent(id), "GET", signal),
   onUnauthorized: showLogin,
 });
 const listeningStats = createListeningStats({

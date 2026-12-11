@@ -15,6 +15,9 @@ type historyCatalog struct {
 	tracksExpiry time.Time
 	labels       map[string]string
 	labelsExpiry time.Time
+	aiCredits    map[string]string
+	aiExpiry     time.Time
+	aiRequests   chan struct{}
 }
 
 func (a *app) historyTrackMetadata(ctx context.Context, ids []string) map[string]track {

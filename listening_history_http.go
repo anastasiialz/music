@@ -30,12 +30,13 @@ func parseHistoryCursor(raw string) (historyCursor, error) {
 }
 
 type historyEntry struct {
-	ID       string   `json:"id"`
-	Day      string   `json:"day"`
-	Source   string   `json:"source,omitempty"`
-	Title    string   `json:"title,omitempty"`
-	Artists  []string `json:"artists,omitempty"`
-	CoverURL string   `json:"coverUrl,omitempty"`
+	ID          string   `json:"id"`
+	Day         string   `json:"day"`
+	Source      string   `json:"source,omitempty"`
+	Title       string   `json:"title,omitempty"`
+	Artists     []string `json:"artists,omitempty"`
+	CoverURL    string   `json:"coverUrl,omitempty"`
+	ReleaseYear int      `json:"releaseYear,omitempty"`
 }
 
 type historyPage struct {
@@ -113,6 +114,7 @@ func (a *app) enrichHistoryPage(ctx context.Context, entries []historyEntry) {
 		t := metadata[entry.ID]
 		entry.Title = strings.TrimSpace(t.Title)
 		entry.CoverURL = t.coverURL()
+		entry.ReleaseYear = trackReleaseYear(t)
 		for _, artist := range t.Artists {
 			if name := strings.TrimSpace(artist.Name); name != "" && !slices.Contains(entry.Artists, name) {
 				entry.Artists = append(entry.Artists, name)
