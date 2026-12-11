@@ -6,6 +6,7 @@
   <title>Моя фонотека</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/yearly.js" defer></script>
+  <script src="/history.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -28,7 +29,7 @@
       <div class="hero-content">
         <p class="source">Яндекс Музыка</p>
         <h1 id="title">Моя фонотека</h1>
-        <p class="subtitle">Жанры и любимые артисты из плейлиста «Мне нравится».</p>
+        <p class="subtitle">Любимые треки и история прослушиваний.</p>
         <button id="login" class="button primary" type="button" hidden>Войти через Яндекс</button>
         <div id="device" class="device" hidden>
           <p>Введите этот код на странице Яндекса</p>
@@ -38,152 +39,176 @@
             <button id="restart" class="button secondary" type="button">Новый код</button>
           </div>
         </div>
-        <p id="status" class="status" role="status" aria-live="polite">Проверяем сессию…</p>
-        <button id="retry" class="button secondary" type="button" hidden>Повторить загрузку</button>
+        <div id="collection-feedback">
+          <p id="status" class="status" role="status" aria-live="polite">Проверяем сессию…</p>
+          <button id="retry" class="button secondary" type="button" hidden>Повторить загрузку</button>
+        </div>
         <noscript>Для входа и просмотра статистики включите JavaScript.</noscript>
       </div>
     </section>
-    <section id="likes-sync" class="panel likes-sync" aria-labelledby="likes-sync-title" hidden>
-      <div class="likes-sync-header">
-        <div>
-          <h2 id="likes-sync-title">Синхронизация лайков</h2>
-          <p class="note">Сохраняет добавления и снятия лайков, даже когда вкладка закрыта.</p>
-          <p class="note">Последнее обновление <time id="likes-sync-last" hidden></time><span id="likes-sync-never">— ещё не было</span></p>
-          <p id="likes-sync-status" class="note" role="status"></p>
-        </div>
-        <div class="device-actions">
-          <button id="likes-sync-refresh" class="button secondary" type="button">Обновить сейчас</button>
-          <button id="likes-sync-enable" class="button secondary" type="button" hidden>Включить фоновый сбор</button>
-          <button id="likes-sync-disable" class="button secondary" type="button" hidden>Выключить фоновый сбор</button>
-        </div>
-      </div>
-      <div id="likes-sync-device" class="device" hidden>
-        <p>Введите код в том же аккаунте Яндекса. Для сбора нужен только доступ на чтение Яндекс Музыки.</p>
-        <div class="device-actions">
-          <strong id="likes-sync-code" class="code"></strong>
-          <a id="likes-sync-verify" class="button primary" target="_blank" rel="noopener noreferrer">Открыть Яндекс</a>
-          <button id="likes-sync-cancel" class="button secondary" type="button">Отмена</button>
-        </div>
-      </div>
-      <p id="likes-sync-feedback" class="note" role="status" hidden></p>
-      <section class="history-sync" aria-labelledby="history-sync-title">
+    <div id="library-tabs" class="library-tabs" role="tablist" aria-label="Разделы фонотеки" hidden>
+      <button id="collection-tab" class="button secondary" type="button" role="tab" aria-controls="collection" aria-selected="true">Коллекция</button>
+      <button id="history-tab" class="button secondary" type="button" role="tab" aria-controls="listening-history" aria-selected="false" tabindex="-1">История прослушиваний</button>
+    </div>
+    <div id="collection" role="tabpanel" aria-labelledby="collection-tab" tabindex="0" hidden>
+      <section id="likes-sync" class="panel likes-sync" aria-labelledby="likes-sync-title" hidden>
         <div class="likes-sync-header">
           <div>
-            <h3 id="history-sync-title">История прослушиваний</h3>
-            <p class="note">Сохраняет недавние записи Яндекса по дням. Точного времени, устройства, признака пропуска или дослушивания в ответе нет.</p>
+            <h2 id="likes-sync-title">Синхронизация лайков</h2>
+            <p class="note">Сохраняет добавления и снятия лайков, даже когда вкладка закрыта.</p>
+            <p class="note">Последнее обновление <time id="likes-sync-last" hidden></time><span id="likes-sync-never">— ещё не было</span></p>
+            <p id="likes-sync-status" class="note" role="status"></p>
+          </div>
+          <div class="device-actions">
+            <button id="likes-sync-refresh" class="button secondary" type="button">Обновить сейчас</button>
+            <button id="likes-sync-enable" class="button secondary" type="button" hidden>Включить фоновый сбор</button>
+            <button id="likes-sync-disable" class="button secondary" type="button" hidden>Выключить фоновый сбор</button>
+          </div>
+        </div>
+        <div id="likes-sync-device" class="device" hidden>
+          <p>Введите код в том же аккаунте Яндекса. Для сбора нужен только доступ на чтение Яндекс Музыки.</p>
+          <div class="device-actions">
+            <strong id="likes-sync-code" class="code"></strong>
+            <a id="likes-sync-verify" class="button primary" target="_blank" rel="noopener noreferrer">Открыть Яндекс</a>
+            <button id="likes-sync-cancel" class="button secondary" type="button">Отмена</button>
+          </div>
+        </div>
+        <p id="likes-sync-feedback" class="note" role="status" hidden></p>
+      </section>
+      <section id="dashboard" class="dashboard" aria-label="Статистика коллекции" hidden>
+        <section class="panel timeline" aria-labelledby="timeline-title">
+          <div class="timeline-header">
+            <div>
+              <h2 id="timeline-title">Лайки по месяцам</h2>
+              <p class="note">Даты добавления треков, которые сейчас в «Мне нравится».</p>
+            </div>
+            <div class="timeline-actions">
+              <button id="all-months" class="button secondary" type="button" aria-pressed="true" hidden>Вся коллекция</button>
+              <a href="#yearly-likes" class="button secondary">По годам</a>
+            </div>
+          </div>
+          <div id="month-navigation" class="month-navigation" hidden>
+            <button id="earlier-months" class="text-button" type="button">Раньше</button>
+            <p id="month-window" class="note"></p>
+            <button id="later-months" class="text-button" type="button">Позже</button>
+          </div>
+          <div class="chart-scroll">
+            <div id="months-chart" class="months-chart" role="group" aria-label="Выбор месяца" hidden></div>
+          </div>
+          <p id="timeline-note" class="note" hidden></p>
+          <p id="timeline-status" class="note" role="status"></p>
+        </section>
+        <div id="period-heading" class="period-heading" hidden>
+          <h2 id="period-title"></h2>
+          <a href="#month-tracks">К списку треков</a>
+        </div>
+        <dl class="metrics">
+          <div><dt>Сохранённые треки</dt><dd id="trackCount"></dd></div>
+          <div><dt>Артисты</dt><dd id="artistCount"></dd></div>
+          <div><dt>Жанры</dt><dd id="genreCount"></dd></div>
+        </dl>
+        <p id="missing" class="note" hidden></p>
+        <div class="panels">
+          <section class="panel" aria-labelledby="genres-title">
+            <h2 id="genres-title">Жанры</h2>
+            <p class="note">Доля от треков в выбранном периоде</p>
+            <ul id="genres" class="rank"></ul>
+            <button id="genre-toggle" class="button secondary" type="button" aria-expanded="false" aria-controls="genres" hidden>Показать все жанры</button>
+          </section>
+          <section class="panel artists" aria-labelledby="artists-title">
+            <h2 id="artists-title">Топ артистов</h2>
+            <p class="note">По числу сохранённых треков</p>
+            <ol id="artists" class="rank"></ol>
+          </section>
+        </div>
+        <section class="panel release-decades" aria-labelledby="decades-title">
+          <h2 id="decades-title">Десятилетия релизов</h2>
+          <p class="note">Берём самое раннее издание, указанное для трека в Яндекс Музыке. У переизданий год может отличаться от оригинала.</p>
+          <ul id="decades" class="rank"></ul>
+        </section>
+        <section id="month-tracks" class="panel month-tracks" aria-labelledby="month-tracks-title" hidden>
+          <h2 id="month-tracks-title">Треки за месяц</h2>
+          <p id="month-tracks-note" class="note"></p>
+          <ol id="month-track-list" class="month-track-list"></ol>
+        </section>
+        <section id="yearly-likes" class="panel yearly" aria-labelledby="yearly-title">
+          <div class="yearly-heading">
+            <div>
+              <h2 id="yearly-title">Лайки по годам</h2>
+              <p class="note">По году добавления в «Мне нравится».</p>
+            </div>
+            <div id="year-navigation" class="year-navigation" aria-label="Навигация по годам" hidden>
+              <button id="earlier-years" class="text-button" type="button" aria-controls="year-feed">Раньше</button>
+              <button id="later-years" class="text-button" type="button" aria-controls="year-feed">Позже</button>
+            </div>
+          </div>
+          <p id="years-empty" class="note" hidden>В коллекции пока нет треков с датой добавления.</p>
+          <div id="years-content" hidden>
+            <div id="year-feed" class="year-feed" role="group" aria-label="Выбрать год"></div>
+            <div class="year-detail">
+              <div class="year-detail-heading">
+                <img id="year-leader-picture" class="year-detail-picture" alt="" width="64" height="64" decoding="async" hidden>
+                <div>
+                  <h3 id="year-title" aria-live="polite"></h3>
+                  <p id="year-leader-caption" class="note" hidden></p>
+                </div>
+              </div>
+              <div class="year-rankings">
+                <section aria-labelledby="year-artists-title" class="artists">
+                  <h4 id="year-artists-title">Топ артистов</h4>
+                  <ol id="year-artists" class="rank"></ol>
+                </section>
+                <section aria-labelledby="year-genres-title">
+                  <h4 id="year-genres-title">Топ жанров</h4>
+                  <ul id="year-genres" class="rank"></ul>
+                </section>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section id="genre-trends" class="panel genre-trends" aria-labelledby="genre-trends-title" hidden>
+          <h2 id="genre-trends-title">Как менялись любимые жанры</h2>
+          <p class="note">Число лайков по годам для самых популярных жанров за весь период.</p>
+          <div id="trend-legend" class="trend-legend" role="group" aria-label="Линии жанров на графике"></div>
+          <p id="trend-empty" class="note" hidden>Выбери жанр, чтобы увидеть его линию.</p>
+          <div id="trend-plot" class="trend-plot">
+            <canvas id="trend-canvas" aria-hidden="true"></canvas>
+          </div>
+          <h3 id="trend-year"></h3>
+          <ul id="trend-values" class="trend-values" aria-labelledby="trend-year"></ul>
+        </section>
+      </section>
+    </div>
+    <div id="listening-history" class="history-view" role="tabpanel" aria-labelledby="history-tab" tabindex="0" hidden>
+      <section class="panel history-sync" aria-labelledby="history-sync-title">
+        <div class="likes-sync-header">
+          <div>
+            <h2 id="history-sync-title">Импорт из Яндекс Музыки</h2>
             <p class="note">Последний импорт <time id="history-sync-last" hidden></time><span id="history-sync-never">— ещё не было</span></p>
             <p id="history-sync-period" class="note" hidden></p>
             <p id="history-sync-gap" class="note" hidden></p>
             <p id="history-sync-status" class="note" role="status"></p>
             <p id="history-sync-feedback" class="note" role="status" hidden></p>
           </div>
-          <button id="history-sync-toggle" class="button secondary" type="button" hidden>Включить историю</button>
+          <div class="device-actions">
+            <button id="history-sync-toggle" class="button secondary" type="button" hidden>Включить историю</button>
+            <button id="history-sync-setup" class="button secondary" type="button" hidden>К настройкам сбора</button>
+          </div>
         </div>
       </section>
-    </section>
-    <section id="dashboard" class="dashboard" aria-label="Статистика коллекции" hidden>
-      <section class="panel timeline" aria-labelledby="timeline-title">
-        <div class="timeline-header">
+      <section class="panel" aria-labelledby="history-feed-title">
+        <div class="history-feed-header">
           <div>
-            <h2 id="timeline-title">Лайки по месяцам</h2>
-            <p class="note">Даты добавления треков, которые сейчас в «Мне нравится».</p>
+            <h2 id="history-feed-title">Прослушивания по дням</h2>
+            <p class="note">Сначала новые дни. Яндекс не сообщает точное время и устройство.</p>
           </div>
-          <div class="timeline-actions">
-            <button id="all-months" class="button secondary" type="button" aria-pressed="true" hidden>Вся коллекция</button>
-            <a href="#yearly-likes" class="button secondary">По годам</a>
-          </div>
+          <button id="history-reload" class="button secondary" type="button" hidden>Обновить список</button>
         </div>
-        <div id="month-navigation" class="month-navigation" hidden>
-          <button id="earlier-months" class="text-button" type="button">Раньше</button>
-          <p id="month-window" class="note"></p>
-          <button id="later-months" class="text-button" type="button">Позже</button>
-        </div>
-        <div class="chart-scroll">
-          <div id="months-chart" class="months-chart" role="group" aria-label="Выбор месяца" hidden></div>
-        </div>
-        <p id="timeline-note" class="note" hidden></p>
-        <p id="timeline-status" class="note" role="status"></p>
+        <p id="history-feed-status" class="note history-feed-status" role="status"></p>
+        <div id="history-feed"></div>
+        <button id="history-more" class="button secondary" type="button" aria-controls="history-feed" hidden>Показать ещё</button>
       </section>
-      <div id="period-heading" class="period-heading" hidden>
-        <h2 id="period-title"></h2>
-        <a href="#month-tracks">К списку треков</a>
-      </div>
-      <dl class="metrics">
-        <div><dt>Сохранённые треки</dt><dd id="trackCount"></dd></div>
-        <div><dt>Артисты</dt><dd id="artistCount"></dd></div>
-        <div><dt>Жанры</dt><dd id="genreCount"></dd></div>
-      </dl>
-      <p id="missing" class="note" hidden></p>
-      <div class="panels">
-        <section class="panel" aria-labelledby="genres-title">
-          <h2 id="genres-title">Жанры</h2>
-          <p class="note">Доля от треков в выбранном периоде</p>
-          <ul id="genres" class="rank"></ul>
-          <button id="genre-toggle" class="button secondary" type="button" aria-expanded="false" aria-controls="genres" hidden>Показать все жанры</button>
-        </section>
-        <section class="panel artists" aria-labelledby="artists-title">
-          <h2 id="artists-title">Топ артистов</h2>
-          <p class="note">По числу сохранённых треков</p>
-          <ol id="artists" class="rank"></ol>
-        </section>
-      </div>
-      <section class="panel release-decades" aria-labelledby="decades-title">
-        <h2 id="decades-title">Десятилетия релизов</h2>
-        <p class="note">Берём самое раннее издание, указанное для трека в Яндекс Музыке. У переизданий год может отличаться от оригинала.</p>
-        <ul id="decades" class="rank"></ul>
-      </section>
-      <section id="month-tracks" class="panel month-tracks" aria-labelledby="month-tracks-title" hidden>
-        <h2 id="month-tracks-title">Треки за месяц</h2>
-        <p id="month-tracks-note" class="note"></p>
-        <ol id="month-track-list" class="month-track-list"></ol>
-      </section>
-      <section id="yearly-likes" class="panel yearly" aria-labelledby="yearly-title">
-        <div class="yearly-heading">
-          <div>
-            <h2 id="yearly-title">Лайки по годам</h2>
-            <p class="note">По году добавления в «Мне нравится».</p>
-          </div>
-          <div id="year-navigation" class="year-navigation" aria-label="Навигация по годам" hidden>
-            <button id="earlier-years" class="text-button" type="button" aria-controls="year-feed">Раньше</button>
-            <button id="later-years" class="text-button" type="button" aria-controls="year-feed">Позже</button>
-          </div>
-        </div>
-        <p id="years-empty" class="note" hidden>В коллекции пока нет треков с датой добавления.</p>
-        <div id="years-content" hidden>
-          <div id="year-feed" class="year-feed" role="group" aria-label="Выбрать год"></div>
-          <div class="year-detail">
-            <div class="year-detail-heading">
-              <img id="year-leader-picture" class="year-detail-picture" alt="" width="64" height="64" decoding="async" hidden>
-              <div>
-                <h3 id="year-title" aria-live="polite"></h3>
-                <p id="year-leader-caption" class="note" hidden></p>
-              </div>
-            </div>
-            <div class="year-rankings">
-              <section aria-labelledby="year-artists-title" class="artists">
-                <h4 id="year-artists-title">Топ артистов</h4>
-                <ol id="year-artists" class="rank"></ol>
-              </section>
-              <section aria-labelledby="year-genres-title">
-                <h4 id="year-genres-title">Топ жанров</h4>
-                <ul id="year-genres" class="rank"></ul>
-              </section>
-            </div>
-          </div>
-        </div>
-      </section>
-      <section id="genre-trends" class="panel genre-trends" aria-labelledby="genre-trends-title" hidden>
-        <h2 id="genre-trends-title">Как менялись любимые жанры</h2>
-        <p class="note">Число лайков по годам для самых популярных жанров за весь период.</p>
-        <div id="trend-legend" class="trend-legend" role="group" aria-label="Линии жанров на графике"></div>
-        <p id="trend-empty" class="note" hidden>Выбери жанр, чтобы увидеть его линию.</p>
-        <div id="trend-plot" class="trend-plot">
-          <canvas id="trend-canvas" aria-hidden="true"></canvas>
-        </div>
-        <h3 id="trend-year"></h3>
-        <ul id="trend-values" class="trend-values" aria-labelledby="trend-year"></ul>
-      </section>
-    </section>
+    </div>
   </main>
 </body>
 </html>

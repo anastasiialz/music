@@ -56,13 +56,26 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .panel .note { margin: 1px 0 17px; }
 .likes-sync { margin: 20px 0; }
 .likes-sync-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 22px; }
-.likes-sync .note { margin: 5px 0 0; }
-.likes-sync .note:empty { display: none; }
+.likes-sync .note, .history-sync .note { margin: 5px 0 0; }
+.likes-sync .note:empty, .history-sync .note:empty, .history-feed-status:empty { display: none; }
 .likes-sync .device { margin-top: 14px; }
-.likes-sync time { color: var(--lavender); }
-.history-sync { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
-.history-sync h3 { margin: 0; }
-.history-sync .likes-sync-header > div { flex: 1 1 32rem; }
+.likes-sync time, .history-sync time, .history-day time { color: var(--lavender); }
+.library-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
+.library-tabs [aria-selected="true"] { border-color: var(--lime); color: var(--lime); background: #d4f67d0d; }
+[role="tabpanel"]:focus-visible { outline: 2px solid var(--lime); outline-offset: 4px; border-radius: 17px; }
+.history-view { display: grid; gap: 16px; }
+.history-sync .likes-sync-header > div:first-child { flex: 1 1 28rem; }
+.history-feed-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; }
+.history-feed-header .note { margin-bottom: 0; }
+.panel .history-feed-status { margin: 12px 0 0; }
+.history-day { margin-top: 18px; }
+.history-day h3 { font-size: .95rem; margin: 0 0 5px; }
+.history-tracks { list-style: none; padding: 0; margin: 0; }
+.history-tracks li { display: flex; align-items: center; justify-content: space-between; gap: 2px 16px; flex-wrap: wrap; border-top: 1px solid var(--border); }
+.history-tracks .history-track-link { display: flex; flex-direction: column; justify-content: center; min-height: 44px; padding: 5px 0; text-decoration: none; }
+.history-track-title { text-decoration: underline; text-decoration-color: var(--lavender); }
+.history-track-source { color: var(--muted); font-size: .875rem; }
+#history-more { margin-top: 16px; }
 .rank { padding: 0; margin: 0; list-style: none; display: grid; gap: 13px; }
 .rank-row { display: flex; gap: 12px; justify-content: space-between; }
 .rank-name { overflow-wrap: anywhere; }

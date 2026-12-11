@@ -336,20 +336,11 @@ func (y yandex) library(ctx context.Context, token string, uid int64) (librarySn
 
 	var tracks []track
 	for start := 0; start < len(ids); start += 100 {
-		var batch struct {
-			Result *[]track `json:"result"`
-		}
-		err := y.request(ctx, y.musicURL+"/tracks", "", url.Values{
-			"track-ids":      {strings.Join(ids[start:min(start+100, len(ids))], ",")},
-			"with-positions": {"false"},
-		}, &batch)
+		batch, err := y.trackMetadata(ctx, ids[start:min(start+100, len(ids))])
 		if err != nil {
 			return librarySnapshot{}, fmt.Errorf("load track metadata: %v", err)
 		}
-		if batch.Result == nil {
-			return librarySnapshot{}, errors.New("missing tracks in Yandex response")
-		}
-		for _, entry := range *batch.Result {
+		for _, entry := range batch {
 			if seen[string(entry.ID)] {
 				tracks = append(tracks, entry)
 			}
@@ -362,6 +353,23 @@ func (y yandex) library(ctx context.Context, token string, uid int64) (librarySn
 	return librarySnapshot{
 		accountUID: uid, tracks: tracks, saved: seen, likedAt: likedAt, genreLabels: labels,
 	}, nil
+}
+
+func (y yandex) trackMetadata(ctx context.Context, ids []string) ([]track, error) {
+	var batch struct {
+		Result *[]track `json:"result"`
+	}
+	err := y.request(ctx, y.musicURL+"/tracks", "", url.Values{
+		"track-ids":      {strings.Join(ids, ",")},
+		"with-positions": {"false"},
+	}, &batch)
+	if err != nil {
+		return nil, err
+	}
+	if batch.Result == nil {
+		return nil, errors.New("missing tracks in Yandex response")
+	}
+	return *batch.Result, nil
 }
 
 type catalogGenre struct {

@@ -11,6 +11,10 @@ const device = element("device");
 const status = element("status");
 const retry = element("retry");
 const dashboard = element("dashboard");
+const libraryTabs = element("library-tabs");
+const collectionTab = element("collection-tab");
+const historyTab = element("history-tab");
+const tabs = [collectionTab, historyTab];
 const syncPanel = element("likes-sync");
 const syncDevice = element("likes-sync-device");
 const syncEnable = element("likes-sync-enable");
@@ -18,6 +22,7 @@ const syncDisable = element("likes-sync-disable");
 const syncRefresh = element("likes-sync-refresh");
 const syncFeedback = element("likes-sync-feedback");
 const historyToggle = element("history-sync-toggle");
+const historySetup = element("history-sync-setup");
 const historyFeedback = element("history-sync-feedback");
 const syncDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Moscow" });
 const historyDay = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "UTC" });
@@ -57,6 +62,30 @@ async function api(path, method = "GET") {
   return data;
 }
 
+const listeningHistory = createListeningHistory({
+  loadPage: (cursor) => api("listening-history" + (cursor ? "?before=" + encodeURIComponent(cursor) : "")),
+  onUnauthorized: showLogin,
+});
+
+function selectLibraryTab(tab, updateHash = false) {
+  if (libraryTabs.hidden) return;
+  const showHistory = tab === historyTab;
+  for (const button of tabs) {
+    button.setAttribute("aria-selected", String(button === tab));
+    button.tabIndex = button === tab ? 0 : -1;
+    element(button.getAttribute("aria-controls")).hidden = button !== tab;
+  }
+  element("collection-feedback").hidden = showHistory;
+  if (updateHash && location.hash !== "#" + tab.getAttribute("aria-controls")) {
+    window.history.pushState(null, "", "#" + tab.getAttribute("aria-controls"));
+  }
+  listeningHistory.activate(showHistory);
+}
+
+function selectTabFromHash() {
+  selectLibraryTab(location.hash === "#listening-history" ? historyTab : collectionTab);
+}
+
 function showProfile(profile = {}) {
   profileName.textContent = profile.name || profile.login || "Профиль недоступен";
   profileName.title = profileName.textContent;
@@ -74,6 +103,10 @@ function showProfile(profile = {}) {
 function showLogin(message = "") {
   ++generation;
   ++monthRequest;
+  libraryTabs.hidden = true;
+  element("collection").hidden = element("listening-history").hidden = true;
+  element("collection-feedback").hidden = false;
+  listeningHistory.reset();
   hideSync();
   device.hidden = true;
   dashboard.hidden = true;
@@ -93,6 +126,7 @@ function hideSync() {
   syncEnable.disabled = syncDisable.disabled = syncRefresh.disabled = false;
   historyToggle.disabled = false;
   renderHistorySync({}, false);
+  historySetup.hidden = true;
   historyFeedback.hidden = true;
   syncLastSuccess = undefined;
   showSyncFeedback();
@@ -122,6 +156,7 @@ function renderSyncStatus(info) {
   element("likes-sync-status").textContent = info.running ? "Синхронизируем лайки…" :
     errors[info.error] || (info.enabled ? "Фоновый сбор включён." : "Фоновый сбор выключен.");
   renderHistorySync(info.history || {}, info.enabled);
+  listeningHistory.observeImport(info.history?.lastSuccess);
 }
 
 function renderHistorySync(info, collectorEnabled) {
@@ -141,14 +176,15 @@ function renderHistorySync(info, collectorEnabled) {
   }
   period.hidden = !info.lastSuccess && !info.from;
   if (info.from) {
-    period.textContent = "Сохранены записи за " + (info.from === info.to ? day(info.from) : `${day(info.from)} — ${day(info.to)}`) + ".";
+    period.textContent = "Сохранены записи за " + (info.from === info.to ? day(info.from) : `${day(info.from)} — ${day(info.to)}`);
   } else {
     period.textContent = "Сохранённых записей пока нет.";
   }
   gap.hidden = !info.gapAfter;
   gap.textContent = info.gapAfter ?
-    `Возможен пробел между ${day(info.gapAfter)} и ${day(info.gapBefore)}. Новое окно истории не перекрыло день предыдущего импорта.` : "";
+    `Между ${day(info.gapAfter)} и ${day(info.gapBefore)} возможен пробел, потому что новое окно истории не перекрыло день предыдущего импорта.` : "";
   historyToggle.hidden = !collectorEnabled && !info.enabled;
+  historySetup.hidden = collectorEnabled;
   historyToggle.dataset.enabled = String(info.enabled);
   historyToggle.textContent = info.enabled ? "Выключить историю" : "Включить историю";
   const errors = {
@@ -183,6 +219,7 @@ async function checkSyncStatus(current, updateDashboard = true) {
       return;
     }
     element("likes-sync-status").textContent = "Не удалось получить статус синхронизации. Попробуем ещё раз.";
+    if (!info) element("history-sync-status").textContent = "Не удалось получить статус импорта. Попробуем ещё раз.";
   }
   if (current === generation) {
     const delay = (info?.running || info?.history?.running) ? 1500 : Math.min(30000, info?.intervalMillis || 30000);
@@ -435,6 +472,8 @@ async function loadStats(initial = false) {
     account.hidden = false;
     showProfile(profile);
     syncPanel.hidden = false;
+    libraryTabs.hidden = false;
+    selectTabFromHash();
     status.textContent = "Открываем сохранённую коллекцию…";
     const info = await checkSyncStatus(current, false);
     if (current !== generation) return;
@@ -603,6 +642,28 @@ syncRefresh.addEventListener("click", refreshLikes);
 syncEnable.addEventListener("click", startSyncLogin);
 syncDisable.addEventListener("click", disableSync);
 historyToggle.addEventListener("click", toggleHistorySync);
+historySetup.addEventListener("click", () => {
+  selectLibraryTab(collectionTab, true);
+  if (syncEnable.hidden) element("collection").focus();
+  else syncEnable.focus();
+});
+for (const tab of tabs) {
+  tab.addEventListener("click", () => selectLibraryTab(tab, true));
+  tab.addEventListener("keydown", (event) => {
+    const next = {
+      ArrowLeft: tabs.find((button) => button !== tab),
+      ArrowRight: tabs.find((button) => button !== tab),
+      Home: collectionTab,
+      End: historyTab,
+    }[event.key];
+    if (!next) return;
+    event.preventDefault();
+    tab.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+  });
+}
+window.addEventListener("hashchange", selectTabFromHash);
 element("likes-sync-cancel").addEventListener("click", () => {
   ++syncLoginAttempt;
   syncDevice.hidden = true;

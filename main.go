@@ -380,6 +380,7 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("GET /api/stats", a.stats)
 	mux.HandleFunc("POST /api/stats/refresh", a.stats)
 	mux.HandleFunc("GET /api/stats/month/{month}", a.monthStats)
+	mux.HandleFunc("GET /api/listening-history", a.historyPage)
 	mux.HandleFunc("GET /api/likes-sync", a.likesSyncStatus)
 	mux.HandleFunc("DELETE /api/likes-sync", a.stopLikesSync)
 	mux.HandleFunc("POST /api/likes-sync/login", a.startLikesSyncLogin)
