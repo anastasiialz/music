@@ -1,3 +1,5 @@
 .env
 .env.*
 .music-cache/
+/.metrics/
+/target/
