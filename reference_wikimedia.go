@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const wikipediaLicense = "https://creativecommons.org/licenses/by-sa/4.0/"
@@ -99,6 +100,8 @@ func (entity referenceEntity) workWikidataID() string {
 }
 
 func (s *musicBrainzClient) wikimedia(ctx context.Context, host string, params url.Values, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	params.Set("format", "json")
 	params.Set("maxlag", "5")
 	endpoint := "https://" + host + "/w/api.php?" + params.Encode()
@@ -127,9 +130,9 @@ func (s *musicBrainzClient) wikidataReference(ctx context.Context, id string) (w
 		"action": {"wbgetentities"}, "ids": {id}, "props": {"claims|sitelinks"}, "sitefilter": {"ruwiki|enwiki"},
 	}, &response)
 	if response.Error != nil {
-		return wikidataReference{}, fmt.Errorf("Wikidata API: %s", response.Error.Code)
+		err = fmt.Errorf("Wikidata API: %s", response.Error.Code)
 	}
-	return response.Entities[id], err
+	return response.Entities[id], referenceSourceError(referenceWikidata, err)
 }
 
 func (entity wikidataReference) articles() []wikiArticle {
@@ -255,14 +258,20 @@ type wikipediaPage struct {
 
 func (s *musicBrainzClient) wikipediaSources(ctx context.Context, articles []wikiArticle, id, kind string) ([]referenceSource, error) {
 	var lookupErr error
+	seen := make(map[wikiArticle]bool, len(articles))
 	for _, article := range articles {
+		article.title = strings.ReplaceAll(strings.TrimSpace(article.title), "_", " ")
+		if seen[article] {
+			continue
+		}
+		seen[article] = true
 		source, err := s.wikipediaSource(ctx, article, id, kind)
 		lookupErr = errors.Join(lookupErr, err)
 		if source.URL != "" {
-			return []referenceSource{source}, lookupErr
+			return []referenceSource{source}, nil
 		}
 	}
-	return nil, lookupErr
+	return nil, referenceSourceError(referenceWikipedia, lookupErr)
 }
 
 func (s *musicBrainzClient) wikipediaSource(ctx context.Context, article wikiArticle, id, kind string) (referenceSource, error) {

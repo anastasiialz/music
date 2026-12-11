@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -98,7 +99,7 @@ func (s *musicBrainzClient) searchReferenceRecordings(ctx context.Context, query
 		Recordings []referenceRecording
 	}
 	const limit = 25
-	err := s.get(ctx, s.musicBrainzURL+"/recording", url.Values{
+	err := s.getReferenceMusicBrainz(ctx, "/recording", url.Values{
 		"query": {query}, "limit": {strconv.Itoa(limit)}, "fmt": {"json"},
 	}, &response)
 	if err != nil || response.Count > len(response.Recordings) {
@@ -183,8 +184,14 @@ func (release referenceRelease) matchesReferenceAlbum(input referenceInput) bool
 
 func (s *musicBrainzClient) referenceEntity(ctx context.Context, path string, include string) (referenceEntity, error) {
 	var entity referenceEntity
-	err := s.get(ctx, s.musicBrainzURL+path, url.Values{"inc": {include}, "fmt": {"json"}}, &entity)
+	err := s.getReferenceMusicBrainz(ctx, path, url.Values{"inc": {include}, "fmt": {"json"}}, &entity)
 	return entity, err
+}
+
+func (s *musicBrainzClient) getReferenceMusicBrainz(ctx context.Context, path string, query url.Values, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	return referenceSourceError(referenceMusicBrainz, s.get(ctx, s.musicBrainzURL+path, query, out))
 }
 
 func (s *musicBrainzClient) trackReference(ctx context.Context, input referenceInput) (trackReference, error) {
@@ -226,7 +233,7 @@ func (s *musicBrainzClient) referenceThroughAlbum(ctx context.Context, input ref
 		Count  int
 		Groups []referenceEntity `json:"release-groups"`
 	}
-	err := s.get(ctx, s.musicBrainzURL+"/release-group", url.Values{"query": {query}, "limit": {"2"}, "fmt": {"json"}}, &response)
+	err := s.getReferenceMusicBrainz(ctx, "/release-group", url.Values{"query": {query}, "limit": {"2"}, "fmt": {"json"}}, &response)
 	if err != nil || response.Count != 1 || len(response.Groups) != 1 {
 		return trackReference{}, err
 	}

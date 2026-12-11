@@ -31,8 +31,32 @@ type referenceEntry struct {
 }
 
 type trackReference struct {
-	Entries     []referenceEntry `json:"entries,omitempty"`
-	Unavailable bool             `json:"unavailable,omitempty"`
+	Entries       []referenceEntry `json:"entries,omitempty"`
+	Unavailable   bool             `json:"unavailable,omitempty"`
+	FailedSources []string         `json:"failedSources,omitempty"`
+}
+
+var (
+	referenceMusicBrainz = errors.New("MusicBrainz")
+	referenceWikidata    = errors.New("Wikidata")
+	referenceWikipedia   = errors.New("Википедия")
+)
+
+func referenceSourceError(source, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", source, err)
+}
+
+func failedReferenceSources(err error) []string {
+	var names []string
+	for _, source := range []error{referenceMusicBrainz, referenceWikidata, referenceWikipedia} {
+		if errors.Is(err, source) {
+			names = append(names, source.Error())
+		}
+	}
+	return names
 }
 
 type referenceInput struct {
@@ -102,7 +126,21 @@ func (s *libraryStore) saveReference(ctx context.Context, uid int64, id, key str
 	return err
 }
 
-func (a *app) loadTrackReference(ctx context.Context, uid int64, id string, input referenceInput) (trackReference, error) {
+func referenceTTL(data trackReference, input referenceInput) time.Duration {
+	if data.Unavailable {
+		return time.Minute
+	}
+	expected := 1 + len(input.Artists)
+	if input.Album != "" {
+		expected++
+	}
+	if len(data.Entries) < expected {
+		return 7 * 24 * time.Hour
+	}
+	return 90 * 24 * time.Hour
+}
+
+func (a *app) loadTrackReference(ctx context.Context, uid int64, id string, input referenceInput, retry bool) (trackReference, error) {
 	identity, err := json.Marshal(input)
 	if err != nil {
 		return trackReference{}, err
@@ -113,28 +151,31 @@ func (a *app) loadTrackReference(ctx context.Context, uid int64, id string, inpu
 		return trackReference{}, err
 	}
 	now := time.Now()
-	ttl := 90 * 24 * time.Hour
-	expected := 1 + len(input.Artists)
-	if input.Album != "" {
-		expected++
-	}
-	if len(data.Entries) < expected {
-		ttl = 7 * 24 * time.Hour
-	}
-	if now.Before(checked.Add(ttl)) {
+	if !(retry && data.Unavailable) && now.Before(checked.Add(referenceTTL(data, input))) {
 		return data, nil
 	}
-	lookup, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	result, err := a.musicBrainz.trackReference(lookup, input)
-	if err != nil {
-		if len(data.Entries) > 0 {
-			result = data
-		}
-		result.Unavailable = true
+	result, save := a.musicBrainz.refreshTrackReference(ctx, input, data)
+	if !save {
 		return result, nil
 	}
 	return result, a.libraryStore.saveReference(ctx, uid, id, key, result, now)
+}
+
+func (s *musicBrainzClient) refreshTrackReference(ctx context.Context, input referenceInput, cached trackReference) (trackReference, bool) {
+	lookup, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	result, err := s.trackReference(lookup, input)
+	if err == nil {
+		return result, true
+	}
+	hasCachedDetails := len(cached.Entries) > 0
+	if hasCachedDetails {
+		result = cached
+	}
+	result.Unavailable = true
+	result.FailedSources = failedReferenceSources(err)
+	// A failed refresh must not renew the lifetime of previously verified details.
+	return result, !hasCachedDetails || cached.Unavailable
 }
 
 func (a *app) collectionTrackReference(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +183,7 @@ func (a *app) collectionTrackReference(w http.ResponseWriter, r *http.Request) {
 	if uid == 0 {
 		return
 	}
-	data, err := a.referenceForTrack(r.Context(), uid, r.PathValue("track"))
+	data, err := a.referenceForTrack(r.Context(), uid, r.PathValue("track"), r.URL.Query().Get("retry") == "1")
 	if errors.Is(err, sql.ErrNoRows) {
 		problem(w, http.StatusNotFound, "Справка для этого трека недоступна.")
 		return
@@ -155,7 +196,7 @@ func (a *app) collectionTrackReference(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, data)
 }
 
-func (a *app) referenceForTrack(ctx context.Context, uid int64, id string) (trackReference, error) {
+func (a *app) referenceForTrack(ctx context.Context, uid int64, id string, retry bool) (trackReference, error) {
 	input, err := a.libraryStore.referenceInput(ctx, uid, id)
 	if err != nil {
 		return trackReference{}, err
@@ -163,5 +204,5 @@ func (a *app) referenceForTrack(ctx context.Context, uid int64, id string) (trac
 	if a.musicBrainz == nil {
 		return trackReference{Unavailable: true}, nil
 	}
-	return a.loadTrackReference(ctx, uid, id, input)
+	return a.loadTrackReference(ctx, uid, id, input, retry)
 }

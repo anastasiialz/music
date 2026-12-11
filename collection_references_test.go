@@ -114,6 +114,9 @@ func TestTrackReferenceUsesLinkedArticlesAndKeepsCachedTextDuringOutage(t *testi
 	if !stale.Unavailable || len(stale.Entries) != 3 || stale.Entries[0].Sources[0].Text != song.Text {
 		t.Fatalf("wanted saved sources during a provider outage: %+v", stale)
 	}
+	if len(stale.FailedSources) != 1 || stale.FailedSources[0] != "MusicBrainz" {
+		t.Fatalf("wanted MusicBrainz identified as the failing source: %+v", stale.FailedSources)
+	}
 	var persisted int64
 	if err := a.libraryStore.db.QueryRow("SELECT checked_at_ns FROM collection_references").Scan(&persisted); err != nil || persisted != checked {
 		t.Fatalf("provider outage refreshed cache timestamp to %d: %v", persisted, err)
@@ -269,6 +272,40 @@ func TestTrackReferenceHidesSongArticleForDifferentPerformer(t *testing.T) {
 	if result.Unavailable || len(result.Entries) != 2 || len(result.Entries[0].Sources) != 1 ||
 		result.Entries[0].Sources[0].Name != "MusicBrainz" {
 		t.Fatalf("expected only the verified recording source for the track: %+v", result)
+	}
+}
+
+func TestTrackReferenceNamesFailedSourceAndKeepsAvailableDetails(t *testing.T) {
+	wikiRequests := 0
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		title := strings.ReplaceAll(r.URL.Query().Get("titles"), "_", " ")
+		switch {
+		case r.URL.Path == "/ws/2/artist/"+fixtureArtist:
+			return upstreamResult(200, `{"relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q456"}},
+				{"type":"wikipedia","url":{"resource":"https://ru.wikipedia.org/wiki/Тестовый_исполнитель"}}]}`)
+		case title == "Тестовый исполнитель" || title == "Test Artist":
+			wikiRequests++
+			return upstreamResult(504, "upstream timeout")
+		}
+		return referenceFixtureResponse(t, r)
+	}).http
+	item := track{ID: "101", Title: "Test Song", DurationMS: 182500, Artists: []artist{{Name: "Test Artist"}}}
+	call := collectionRequester(t, referenceFixtureApp(t, client, item))
+	body := call("POST", "/api/collection/tracks/101/reference", "owner", 200)
+	result := decodeTrackReference(t, body)
+	if !result.Unavailable || len(result.Entries) != 2 || len(result.FailedSources) != 1 ||
+		result.FailedSources[0] != "Википедия" {
+		t.Fatalf("expected partial details and the name of the failed source: %s", body)
+	}
+	if wikiRequests != 2 {
+		t.Fatalf("wanted one article lookup per language, got %d", wikiRequests)
+	}
+	if got := call("POST", "/api/collection/tracks/101/reference", "owner", 200); string(got) != string(body) || wikiRequests != 2 {
+		t.Fatalf("opening the saved partial reference repeated external lookups: %s, %d article requests", got, wikiRequests)
+	}
+	call("POST", "/api/collection/tracks/101/reference?retry=1", "owner", 200)
+	if wikiRequests != 4 {
+		t.Fatalf("explicit retry didn't repeat article lookups: %d article requests", wikiRequests)
 	}
 }
 

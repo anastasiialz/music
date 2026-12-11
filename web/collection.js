@@ -86,7 +86,7 @@ function collectionTrackHeading(entry) {
   return heading;
 }
 
-function appendReferenceButton(details, entry, openReference) {
+function appendReferenceButton(heading, entry, openReference) {
   if (!entry.title || !entry.artists?.length) return;
   const button = document.createElement("button");
   button.type = "button";
@@ -95,14 +95,16 @@ function appendReferenceButton(details, entry, openReference) {
   button.setAttribute("aria-label", "О треке «" + entry.title + "»");
   button.setAttribute("aria-haspopup", "dialog");
   button.addEventListener("click", () => openReference(entry));
-  details.append(button);
+  heading.append(button);
 }
 
 function renderCollectionTrack(entry, openReference, extra = []) {
   const row = document.createElement("li");
   const details = document.createElement("div");
   details.className = "collection-track-details history-track-text";
-  details.append(collectionTrackHeading(entry));
+  const heading = collectionTrackHeading(entry);
+  appendReferenceButton(heading, entry, openReference);
+  details.append(heading);
   if (entry.title || entry.artists?.length || entry.album || entry.releaseYear || entry.coverUrl) {
     row.append(historyTrackCover(entry));
     details.append(collectionTrackMeta(entry));
@@ -113,7 +115,6 @@ function renderCollectionTrack(entry, openReference, extra = []) {
       note.textContent = status;
       details.append(note);
     }
-    appendReferenceButton(details, entry, openReference);
   }
   row.append(details);
   return row;
@@ -183,6 +184,16 @@ function renderReferenceEntry(entry) {
   return section;
 }
 
+function referenceStatus(result, entries) {
+  const failures = result.failedSources || [];
+  if (failures.length) {
+    const sources = failures.map((name) => "«" + name + "»").join(", ");
+    return "Ошибка загрузки · " + sources;
+  }
+  if (result.unavailable) return "Не удалось проверить все источники.";
+  return entries.length ? "" : "Подтверждённых сведений в открытых источниках не найдено.";
+}
+
 function createCollectionReference({ loadReference, onUnauthorized }) {
   const dialog = document.getElementById("collection-reference");
   const title = document.getElementById("collection-reference-title");
@@ -191,20 +202,19 @@ function createCollectionReference({ loadReference, onUnauthorized }) {
   const retry = document.getElementById("collection-reference-retry");
   let request, track;
 
-  async function search() {
+  async function search(force = false) {
     request?.abort();
     const controller = new AbortController();
     request = controller;
     retry.hidden = true;
     status.textContent = "Ищем сведения в открытых источниках…";
     try {
-      const result = await loadReference(track.id, controller.signal);
+      const result = await loadReference(track.id, controller.signal, force);
       if (controller.signal.aborted) return;
       const entries = result.entries || [];
       content.replaceChildren(...entries.map(renderReferenceEntry));
       retry.hidden = !result.unavailable;
-      status.textContent = result.unavailable ? "Не удалось проверить все источники." :
-        entries.length ? "" : "Подтверждённых сведений в открытых источниках не найдено.";
+      status.textContent = referenceStatus(result, entries);
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error.status === 401) {
@@ -217,7 +227,7 @@ function createCollectionReference({ loadReference, onUnauthorized }) {
     }
   }
 
-  retry.addEventListener("click", search);
+  retry.addEventListener("click", () => search(true));
   dialog.addEventListener("close", () => {
     if (!dialog.open) request?.abort();
   });

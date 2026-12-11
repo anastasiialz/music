@@ -111,14 +111,14 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .collection-tracks :is(a, .collection-track-title):focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; border-radius: 3px; }
 .collection-tracks .history-tracks li { justify-content: flex-start; align-items: flex-start; flex-wrap: nowrap; gap: 10px; padding: 10px 0; }
 .collection-track-details { flex: 1; gap: 4px; }
-.collection-track-details .history-track-heading { flex-wrap: nowrap; }
+.collection-track-details .history-track-heading { flex-wrap: nowrap; align-items: flex-start; }
 .collection-track-title { font-weight: 620; }
 .collection-ai-icon { display: inline-grid; place-items: center; flex: none; width: 1.35rem; height: 1.35rem; border: 1px solid var(--border); border-radius: 5px; color: var(--lavender); font-size: .875rem; line-height: 1; }
 .collection-track-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(3rem, .35fr); gap: 4px 12px; margin: 0; font-size: .875rem; }
 .collection-track-meta dt { color: var(--muted); font-size: .75rem; }
 .collection-track-meta dd { margin: 0; }
 .collection-tracks a { color: inherit; text-underline-offset: 3px; }
-.collection-reference-button { align-self: flex-start; padding: 4px 10px; font-size: .8rem; }
+.collection-reference-button { flex: none; margin-inline-start: auto; min-height: 32px; padding: 2px 9px; font-size: .8rem; white-space: nowrap; }
 .collection-reference {
   width: min(38rem, calc(100% - 24px)); max-height: 85dvh; padding: clamp(16px, 4vw, 26px);
   color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
