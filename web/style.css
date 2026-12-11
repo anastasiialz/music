@@ -66,23 +66,31 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .history-view { display: grid; gap: 16px; }
 .history-sync .likes-sync-header > div:first-child { flex: 1 1 28rem; }
 .history-stats { min-width: 0; }
-.history-period-chart + .history-period-chart { margin-top: 12px; }
-.history-period-chart .yearly-heading { align-items: center; gap: 0 12px; min-height: 44px; }
-.history-period-chart h3 { margin: 0; font-size: 1rem; }
-.history-stats .history-stats-period { font-size: 1.15rem; margin: 16px 0 0; }
-.history-stats > .note { margin: 12px 0 0; }
+.history-stats-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.history-stats-heading h2 { line-height: 1.2; }
+.history-period-mode { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: #211e2a; }
+.history-period-mode button { min-height: 44px; padding: 4px 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: .875rem; cursor: pointer; }
+.history-period-mode button:hover { background: #292437; }
+.history-period-mode [aria-pressed="true"] { border-color: var(--border); background: #332c40; color: var(--lime); }
+.history-period-mode button:focus-visible, .history-selection a:focus-visible, .history-rankings:focus-visible, .history-rankings a:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.history-stats-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; margin-top: 8px; }
+.history-selection { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.history-selection h3 { margin: 0; font-size: 1.05rem; }
+.history-selection .note { margin: 2px 0 0; }
+.history-selection a { color: inherit; text-underline-offset: 3px; }
+.history-summary-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 16px; margin: 0; }
+.history-summary-metrics dt { color: var(--muted); font-size: .8rem; }
+.history-summary-metrics dd { margin: 0; font-size: 1.15rem; font-variant-numeric: tabular-nums; font-weight: 680; overflow-wrap: anywhere; }
+.history-stats > .note { margin: 5px 0 0; font-size: .82rem; }
 .history-stats > .note:empty { display: none; }
 #history-stats-retry, #history-periods-retry { margin-top: 12px; }
-.history-stats .metrics { margin-bottom: 0; }
-.history-rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
-.history-rankings section { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
-.history-rankings h3 { margin: 0 0 9px; font-size: 1rem; }
-.history-rankings .rank { gap: 0; }
-.history-rankings li { padding: 9px 0; border-top: 1px solid var(--border); }
-.history-rankings .rank-value { color: var(--lime); }
+.history-rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.history-rankings section { min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 11px; }
+.history-rankings h3 { margin: 0 0 5px; font-size: .95rem; }
+.history-rankings .rank { gap: 8px; }
 .history-rankings .rank-row { align-items: baseline; }
-.history-rankings a { display: inline-flex; min-height: 44px; align-items: center; }
-.history-rankings .history-rank-detail { color: var(--muted); font-size: .875rem; }
+.history-rankings a { color: inherit; text-underline-offset: 3px; }
+.history-rankings .bar { height: 4px; margin-top: 3px; }
 .history-feed-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; }
 .history-feed-header .note { margin-bottom: 0; }
 .panel .history-feed-status { margin: 12px 0 0; }
@@ -108,7 +116,10 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
   .hero { min-height: 290px; }
   .record { right: -225px; opacity: .38; }
   .panels { grid-template-columns: 1fr; }
-  .history-rankings { grid-template-columns: 1fr; }
+  .history-stats-heading h2 { font-size: 1.18rem; }
+  .history-rankings { grid-template-columns: repeat(3, minmax(13.5rem, 1fr)); overflow-x: auto; overscroll-behavior-inline: contain; scroll-snap-type: x proximity; }
+  .history-rankings section { scroll-snap-align: start; }
+  .history-summary-metrics { width: 100%; }
   .metrics { gap: 8px; }
   .metrics div { padding: 12px 9px; }
   .metrics dt { font-size: .78rem; }
@@ -161,13 +172,15 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .year-card-picture, .year-detail-picture { display: block; flex: none; border-radius: 50%; object-fit: cover; background: #2d2638; }
 .year-likes { color: var(--lavender); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .year-leader { color: var(--muted); font-size: .825rem; line-height: 1.3; overflow-wrap: anywhere; }
-.history-period-chart .year-feed { grid-auto-columns: minmax(8.75rem, 9.25rem); scroll-padding-inline: 4px; }
-.history-period-chart .year-card { grid-template-rows: auto auto 65px minmax(2.6em, auto); gap: 5px; }
-.history-period-chart .year-card strong { font-size: 1rem; }
-.history-period-chart .month-figure { min-height: 0; }
-.history-period-chart .month-bar { width: 100%; max-width: none; }
-.history-period-chart [aria-pressed="true"] .month-bar { background: var(--lime); }
-.history-period-chart .year-leader { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.history-period-feed { grid-auto-columns: 10.25rem; margin-top: 8px; scroll-padding-inline: 4px; }
+.history-period-feed .year-card { min-height: 88px; gap: 6px; padding: 9px 11px; }
+.history-period-feed .year-card strong { font-size: .95rem; }
+.history-period-feed .year-likes { font-size: .8rem; }
+.history-period-feed .year-leader { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-cover { position: relative; display: block; flex: none; width: 44px; height: 44px; overflow: hidden; border-radius: 8px; background: #2d2638; }
+.history-cover::before { content: ""; position: absolute; inset: 22%; border-radius: 50%; background: radial-gradient(circle, #2d2638 0 16%, var(--muted) 18% 30%, #75688a 32% 64%, #a492ba 66% 73%, #75688a 75%); }
+.history-cover img { position: relative; display: block; width: 100%; height: 100%; object-fit: cover; }
+.history-selection .history-cover { width: 52px; height: 52px; }
 .year-detail { margin-top: 16px; }
 .year-detail-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .year-detail-heading #year-title, .year-detail-heading .note { margin: 0; }

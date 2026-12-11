@@ -42,7 +42,13 @@ func TestHistoryPeriodsRankTracksAcrossTheWholeYear(t *testing.T) {
 		if got := r.Form.Get("track-ids"); r.URL.Path != "/tracks" || got != "10,20,30,70" {
 			t.Fatalf("lookup should request only distinct leaders, got %s %q", r.URL.Path, got)
 		}
-		return upstreamResult(200, `{"result":[{"id":10,"title":"Year leader"},{"id":20,"title":"March leader"},{"id":30,"title":"January leader"}]}`)
+		return upstreamResult(200, `{"result":[
+			{"id":10,"title":"Year leader","coverUri":"avatars.yandex.net/get-music-content/1/track/%%",
+				"albums":[{"coverUri":"avatars.yandex.net/get-music-content/2/other/%%"}]},
+			{"id":20,"title":"March leader","coverUri":"https://untrusted.test/cover/%%",
+				"albums":[{"coverUri":"//avatars.mds.yandex.net/get-music-content/3/album/%%"}]},
+			{"id":30,"title":"January leader"}
+		]}`)
 	})
 	a := &app{yandex: y, libraryStore: store, sessions: map[string]*loginSession{
 		"main":  {uid: 42, token: "test", expiresAt: now.Add(time.Hour)},
@@ -88,4 +94,13 @@ func TestHistoryPeriodsRankTracksAcrossTheWholeYear(t *testing.T) {
 	assertRow(overview.Months[2], "2026-03", 5, "20", "March leader", 3)
 	assertRow(overview.Years[0], "2024", 1, "70", "", 1)
 	assertRow(overview.Years[1], "2026", 13, "10", "Year leader", 4)
+	if got := overview.Years[1].Leader.CoverURL; got != "https://avatars.yandex.net/get-music-content/1/track/200x200" {
+		t.Fatalf("expected the track cover first, got %q", got)
+	}
+	if got := overview.Months[2].Leader.CoverURL; got != "https://avatars.mds.yandex.net/get-music-content/3/album/200x200" {
+		t.Fatalf("expected the album cover when the track cover is invalid, got %q", got)
+	}
+	if got := overview.Months[0].Leader.CoverURL; got != "" {
+		t.Fatalf("expected no cover for a missing catalog item, got %q", got)
+	}
 }

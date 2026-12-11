@@ -11,9 +11,10 @@ type historyPeriodSummary struct {
 	Period  string `json:"period"`
 	Records int    `json:"records"`
 	Leader  struct {
-		ID    string `json:"id"`
-		Title string `json:"title,omitempty"`
-		Count int    `json:"count"`
+		ID       string `json:"id"`
+		Title    string `json:"title,omitempty"`
+		Count    int    `json:"count"`
+		CoverURL string `json:"coverUrl,omitempty"`
 	} `json:"leader"`
 }
 
@@ -85,7 +86,9 @@ func (a *app) historyPeriods(w http.ResponseWriter, r *http.Request) {
 	for _, rows := range [][]historyPeriodSummary{periods.Months, periods.Years} {
 		for i := range rows {
 			leader := &rows[i].Leader
-			leader.Title = strings.TrimSpace(metadata[leader.ID].Title)
+			track := metadata[leader.ID]
+			leader.Title = strings.TrimSpace(track.Title)
+			leader.CoverURL = track.coverURL()
 		}
 	}
 	respond(w, http.StatusOK, periods)

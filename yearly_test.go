@@ -73,7 +73,7 @@ func TestGenreTrendsUsesTheFiveMostLikedGenresAcrossYears(t *testing.T) {
 
 func TestArtistPortraitUsesOnlyCatalogImages(t *testing.T) {
 	for _, raw := range []string{"https://example.invalid/artist/%%", "http://avatars.yandex.net/a/%%", "https://other@avatars.yandex.net/a/%%", "https://avatars.yandex.net.evil.invalid/%%"} {
-		if got := catalogArtistImage(raw); got != "" {
+		if got := catalogImageURL(raw); got != "" {
 			t.Fatalf("unexpected image for %q: %q", raw, got)
 		}
 	}

@@ -197,53 +197,45 @@
         </div>
       </section>
       <section class="panel history-stats" aria-labelledby="history-stats-title">
-        <h2 id="history-stats-title">Статистика прослушиваний</h2>
-        <p id="history-periods-status" class="note" role="status"></p>
-        <button id="history-periods-retry" class="button secondary" type="button" hidden>Повторить загрузку лент</button>
-        <div id="history-periods" hidden>
-          <p class="note">Столбцы показывают число записей. Под каждым указан самый частый трек.</p>
-          <section class="history-period-chart" aria-labelledby="history-months-title">
-            <div class="yearly-heading">
-              <h3 id="history-months-title">По месяцам</h3>
-              <div id="history-months-navigation" class="year-navigation" role="group" aria-label="Листать месяцы" hidden>
-                <button class="text-button" type="button" aria-controls="history-months-feed">Раньше</button>
-                <button class="text-button" type="button" aria-controls="history-months-feed">Позже</button>
-              </div>
-            </div>
-            <div id="history-months-feed" class="year-feed" role="group" aria-label="Выбрать месяц"></div>
-          </section>
-          <section class="history-period-chart" aria-labelledby="history-years-title">
-            <div class="yearly-heading">
-              <h3 id="history-years-title">По годам</h3>
-              <div id="history-years-navigation" class="year-navigation" role="group" aria-label="Листать годы" hidden>
-                <button class="text-button" type="button" aria-controls="history-years-feed">Раньше</button>
-                <button class="text-button" type="button" aria-controls="history-years-feed">Позже</button>
-              </div>
-            </div>
-            <div id="history-years-feed" class="year-feed" role="group" aria-label="Выбрать год"></div>
-          </section>
+        <div class="history-stats-heading">
+          <h2 id="history-stats-title">Статистика прослушиваний</h2>
+          <div id="history-period-mode" class="history-period-mode" role="group" aria-label="Период статистики" hidden>
+            <button type="button" data-mode="months" aria-pressed="true" aria-controls="history-period-feed">По месяцам</button>
+            <button type="button" data-mode="years" aria-pressed="false" aria-controls="history-period-feed">По годам</button>
+          </div>
         </div>
-        <h3 id="history-stats-period" class="history-stats-period" hidden></h3>
+        <p id="history-periods-status" class="note" role="status"></p>
+        <button id="history-periods-retry" class="button secondary" type="button" hidden>Повторить загрузку ленты</button>
+        <div id="history-period-feed" class="year-feed history-period-feed" role="group" aria-label="Выбрать месяц" hidden></div>
+        <div id="history-stats-summary" class="history-stats-summary" hidden>
+          <div class="history-selection">
+            <div id="history-stats-cover" hidden></div>
+            <div>
+              <h3 id="history-stats-period"></h3>
+              <p id="history-stats-leader" class="note" hidden></p>
+            </div>
+          </div>
+          <dl id="history-stats-metrics" class="history-summary-metrics" hidden>
+            <div><dt>Записей в истории</dt><dd id="history-record-count"></dd></div>
+            <div><dt>Разных треков</dt><dd id="history-track-count"></dd></div>
+            <div><dt>Дней с записями</dt><dd id="history-day-count"></dd></div>
+          </dl>
+        </div>
         <p id="history-stats-status" class="note" role="status"></p>
         <p id="history-stats-gap" class="note" hidden></p>
         <button id="history-stats-retry" class="button secondary" type="button" hidden>Повторить загрузку</button>
-        <dl id="history-stats-metrics" class="metrics" hidden>
-          <div><dt>Записей в истории</dt><dd id="history-record-count"></dd></div>
-          <div><dt>Разных треков</dt><dd id="history-track-count"></dd></div>
-          <div><dt>Дней с записями</dt><dd id="history-day-count"></dd></div>
-        </dl>
-        <div id="history-stats-rankings" class="history-rankings" hidden>
+        <div id="history-stats-rankings" class="history-rankings" role="region" aria-label="Рейтинги за выбранный период" tabindex="0" hidden>
           <section aria-labelledby="history-track-rank-title">
-            <h3 id="history-track-rank-title">Топ-10 треков</h3>
+            <h3 id="history-track-rank-title">Топ-3 треков</h3>
             <ol id="history-track-rank" class="rank" role="list"></ol>
           </section>
-          <section aria-labelledby="history-artist-rank-title">
-            <h3 id="history-artist-rank-title">Топ-10 исполнителей</h3>
+          <section class="artists" aria-labelledby="history-artist-rank-title">
+            <h3 id="history-artist-rank-title">Топ-3 исполнителей</h3>
             <ol id="history-artist-rank" class="rank" role="list"></ol>
             <p id="history-artist-rank-empty" class="note" hidden>Нет данных об исполнителях.</p>
           </section>
           <section aria-labelledby="history-genre-rank-title">
-            <h3 id="history-genre-rank-title">Жанры</h3>
+            <h3 id="history-genre-rank-title">Топ-3 жанров</h3>
             <ol id="history-genre-rank" class="rank" role="list"></ol>
           </section>
         </div>

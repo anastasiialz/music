@@ -217,14 +217,14 @@ func (a artist) key(name string) string {
 
 func (a artist) portraitURL() string {
 	if !strings.HasPrefix(a.Cover.Type, "from-album") {
-		if picture := catalogArtistImage(a.Cover.URI); picture != "" {
+		if picture := catalogImageURL(a.Cover.URI); picture != "" {
 			return picture
 		}
 	}
-	return catalogArtistImage(a.OGImage)
+	return catalogImageURL(a.OGImage)
 }
 
-func catalogArtistImage(raw string) string {
+func catalogImageURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
@@ -249,6 +249,7 @@ func catalogArtistImage(raw string) string {
 
 type trackAlbum struct {
 	Title       string `json:"title"`
+	CoverURI    string `json:"coverUri,omitempty"`
 	Genre       string `json:"genre"`
 	Year        int    `json:"year"`
 	ReleaseDate string `json:"releaseDate"`
@@ -256,11 +257,24 @@ type trackAlbum struct {
 
 type track struct {
 	Title      string       `json:"title"`
+	CoverURI   string       `json:"coverUri,omitempty"`
 	DurationMS int          `json:"durationMs"`
 	ID         catalogID    `json:"id"`
 	Genre      string       `json:"genre"`
 	Albums     []trackAlbum `json:"albums"`
 	Artists    []artist     `json:"artists"`
+}
+
+func (t track) coverURL() string {
+	if cover := catalogImageURL(t.CoverURI); cover != "" {
+		return cover
+	}
+	for _, album := range t.Albums {
+		if cover := catalogImageURL(album.CoverURI); cover != "" {
+			return cover
+		}
+	}
+	return ""
 }
 
 type librarySnapshot struct {

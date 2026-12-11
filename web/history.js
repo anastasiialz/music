@@ -147,22 +147,25 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
   };
 }
 
-function createHistoryPeriodFeed(feed, navigation, choosePeriod) {
-  const [earlier, later] = navigation.querySelectorAll("button");
-  const number = new Intl.NumberFormat("ru-RU");
-  const month = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" });
-
-  function updateNavigation() {
-    const end = feed.scrollWidth - feed.clientWidth;
-    navigation.hidden = end < 2;
-    earlier.disabled = feed.scrollLeft < 1;
-    later.disabled = feed.scrollLeft >= end - 1;
+function historyTrackCover(leader) {
+  const cover = document.createElement("span");
+  cover.className = "history-cover";
+  cover.setAttribute("aria-hidden", "true");
+  if (leader.coverUrl) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.width = image.height = 44;
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.addEventListener("error", () => image.remove(), { once: true });
+    image.src = leader.coverUrl;
+    cover.append(image);
   }
+  return cover;
+}
 
-  earlier.addEventListener("click", () => feed.scrollBy({ left: -feed.clientWidth }));
-  later.addEventListener("click", () => feed.scrollBy({ left: feed.clientWidth }));
-  feed.addEventListener("scroll", updateNavigation, { passive: true });
-  new ResizeObserver(updateNavigation).observe(feed);
+function createHistoryPeriodFeed(feed, choosePeriod, formatRecords) {
+  const month = new Intl.DateTimeFormat("ru-RU", { month: "short", timeZone: "UTC" });
 
   feed.addEventListener("focusin", (event) => {
     if (!event.target.dataset.period) return;
@@ -188,47 +191,45 @@ function createHistoryPeriodFeed(feed, navigation, choosePeriod) {
   });
 
   return {
-    render(rows) {
-      const oldScroll = feed.scrollLeft;
-      const atEnd = feed.scrollWidth - feed.clientWidth - oldScroll < 2;
+    render(rows, selected, scroll) {
       const focusedPeriod = feed.contains(document.activeElement) && document.activeElement.dataset.period;
-      const tabPeriod = feed.querySelector('[tabindex="0"]')?.dataset.period;
-      const peak = rows.reduce((current, row) => Math.max(current, row.records), 1);
-      const cards = rows.map(({ period, records, leader }) => {
+      const cards = document.createDocumentFragment();
+      for (const { period, records, leader } of rows) {
         const card = document.createElement("button");
         card.type = "button";
         card.className = "year-card";
         card.dataset.period = period;
-        card.tabIndex = -1;
+        card.tabIndex = period === selected ? 0 : -1;
+        const heading = document.createElement("span");
+        heading.className = "year-card-heading";
+        const metrics = document.createElement("span");
+        metrics.className = "year-card-metrics";
         const label = document.createElement("strong");
         const isMonth = period.length === 7;
-        const name = isMonth ? month.format(new Date(period + "-01T00:00:00Z")) : period;
-        label.textContent = isMonth ? name.charAt(0).toUpperCase() + name.slice(1) + " " + period.slice(0, 4) : name;
+        const name = isMonth ? month.format(new Date(period + "-01T00:00:00Z")) : "";
+        const capitalized = name.charAt(0).toUpperCase() + name.slice(1);
+        label.textContent = isMonth ? capitalized + " " + period.slice(0, 4) : period;
         const volume = document.createElement("span");
         volume.className = "year-likes";
-        volume.textContent = number.format(records);
-        const figure = document.createElement("span");
-        figure.className = "month-figure";
-        figure.setAttribute("aria-hidden", "true");
-        const bar = document.createElement("span");
-        bar.className = "month-bar";
-        bar.style.height = (records / peak * 100) + "%";
-        figure.append(bar);
+        volume.textContent = formatRecords(records);
+        metrics.append(label, volume);
+        heading.append(metrics);
         const track = document.createElement("span");
         track.className = "year-leader";
-        track.textContent = leader ? leader.title || "Трек № " + leader.id : "";
-        if (leader) track.title = track.textContent;
-        card.setAttribute("aria-label", label.textContent + ", записей " + volume.textContent +
+        if (leader) {
+          track.textContent = leader.title || "Трек № " + leader.id;
+          track.title = track.textContent;
+          heading.append(historyTrackCover(leader));
+        }
+        card.setAttribute("aria-label", label.textContent + ", " + volume.textContent +
           (leader ? ", топ-трек " + track.textContent : ""));
-        card.append(label, volume, figure, track);
-        return card;
-      });
-      feed.replaceChildren(...cards);
-      feed.scrollLeft = atEnd ? feed.scrollWidth : oldScroll;
-      const tabCard = cards.find(card => card.dataset.period === tabPeriod) || cards.at(-1);
-      if (tabCard) tabCard.tabIndex = 0;
-      cards.find(card => card.dataset.period === focusedPeriod)?.focus({ preventScroll: true });
-      updateNavigation();
+        card.append(heading, track);
+        cards.append(card);
+      }
+      const focus = focusedPeriod && [...cards.children].find(card => card.dataset.period === focusedPeriod);
+      feed.replaceChildren(cards);
+      feed.scrollLeft = scroll ?? feed.scrollWidth;
+      if (focus) focus.focus({ preventScroll: true });
     },
   };
 }
@@ -252,30 +253,49 @@ function fillHistoryPeriods(rows) {
 
 function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
   const get = (id) => document.getElementById("history-" + id);
-  const periods = get("periods");
+  const feed = get("period-feed");
+  const modeSwitch = get("period-mode");
+  const views = new Map([...modeSwitch.querySelectorAll("button")].map(button => [
+    button.dataset.mode, { button, rows: [], selected: null, scroll: null },
+  ]));
   const periodsStatus = get("periods-status");
   const periodsRetry = get("periods-retry");
+  const summary = get("stats-summary");
   const periodHeading = get("stats-period");
+  const cover = get("stats-cover");
+  const leaderCaption = get("stats-leader");
   const status = get("stats-status");
   const gap = get("stats-gap");
   const retry = get("stats-retry");
   const metrics = get("stats-metrics");
   const rankings = get("stats-rankings");
   const month = new Intl.DateTimeFormat("ru-RU", { year: "numeric", month: "long", timeZone: "UTC" });
-  const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "UTC" });
+  const date = new Intl.DateTimeFormat("ru-RU", {
+    day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC",
+  });
   const number = new Intl.NumberFormat("ru-RU");
+  const plural = new Intl.PluralRules("ru-RU");
   const share = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 1 });
+  let mode = "months";
   let active = false;
   let stale = true;
   let lastImport;
-  let selected;
   let periodsRequest;
   let request;
-  const monthFeed = createHistoryPeriodFeed(get("months-feed"), get("months-navigation"), select);
-  const yearFeed = createHistoryPeriodFeed(get("years-feed"), get("years-navigation"), select);
+  const periodFeed = createHistoryPeriodFeed(feed, select, formatRecords);
+
+  function formatQuantity(count, units) {
+    const noun = units[{ one: 0, few: 1, many: 2, other: 2 }[plural.select(count)]];
+    return number.format(count) + " " + noun;
+  }
+
+  function formatRecords(count) {
+    return formatQuantity(count, ["запись", "записи", "записей"]);
+  }
 
   function renderRanking(target, rows, detail, total) {
-    const items = rows.map((entry) => {
+    const scale = total || rows[0]?.count || 1;
+    const items = rows.slice(0, 3).map((entry) => {
       const item = document.createElement("li");
       const row = document.createElement("div");
       row.className = "rank-row";
@@ -286,14 +306,16 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
       value.className = "rank-value";
       value.textContent = number.format(entry.count);
       if (total) value.textContent += " · " + share.format(entry.count / total);
+      if (detail) value.textContent += " · " + detail(entry);
       row.append(label, value);
       item.append(row);
-      if (detail) {
-        const summary = document.createElement("div");
-        summary.className = "history-rank-detail";
-        summary.textContent = detail(entry);
-        item.append(summary);
-      }
+      const gauge = document.createElement("div");
+      gauge.className = "bar";
+      gauge.setAttribute("aria-hidden", "true");
+      const bar = document.createElement("i");
+      bar.style.width = (entry.count / scale * 100) + "%";
+      gauge.append(bar);
+      item.append(gauge);
       return item;
     });
     get(target).replaceChildren(...items);
@@ -302,15 +324,15 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
   function render(stats) {
     const day = (value) => date.format(new Date(value));
     status.textContent = !stats.from ? "За выбранный период в истории нет записей." :
-      "Доступные записи за " + (stats.from === stats.to ? day(stats.from) : `${day(stats.from)} — ${day(stats.to)}`);
+      "Записи за " + (stats.from === stats.to ? day(stats.from) : `${day(stats.from)} — ${day(stats.to)}`);
     gap.textContent = stats.gapAfter ?
-      `Между ${day(stats.gapAfter)} и ${day(stats.gapBefore)} история может быть неполной.` : "";
+      `Возможный пробел между ${day(stats.gapAfter)} и ${day(stats.gapBefore)}` : "";
     gap.hidden = !stats.gapAfter;
     get("record-count").textContent = number.format(stats.records);
     get("track-count").textContent = number.format(stats.trackCount);
     get("day-count").textContent = number.format(stats.dayCount);
-    renderRanking("track-rank", stats.tracks, (entry) => "Дней с треком · " + number.format(entry.days));
-    renderRanking("artist-rank", stats.artists, (entry) => "Разных треков · " + number.format(entry.tracks));
+    renderRanking("track-rank", stats.tracks, (entry) => formatQuantity(entry.days, ["день", "дня", "дней"]));
+    renderRanking("artist-rank", stats.artists, (entry) => formatQuantity(entry.tracks, ["трек", "трека", "треков"]));
     renderRanking("genre-rank", stats.genres, null, stats.records);
     get("artist-rank-empty").hidden = stats.artists.length > 0;
     metrics.hidden = false;
@@ -324,7 +346,7 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
     request = current;
     status.textContent = "Загружаем сводку…";
     try {
-      const stats = await loadStats(selected, current.signal);
+      const stats = await loadStats(views.get(mode).selected, current.signal);
       if (request === current) render(stats);
     } catch (error) {
       if (request !== current) return;
@@ -340,14 +362,41 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
   }
 
   function select(period) {
-    selected = period;
-    for (const card of periods.querySelectorAll("button[data-period]")) {
+    const view = views.get(mode);
+    const row = view.rows.find(item => item.period === period);
+    if (!row) return;
+    view.selected = period;
+    for (const card of feed.children) {
       card.setAttribute("aria-pressed", String(card.dataset.period === period));
     }
     const label = period.length === 7 ? month.format(new Date(period + "-01T00:00:00Z")) : period + " год";
     periodHeading.textContent = label.charAt(0).toUpperCase() + label.slice(1);
-    periodHeading.hidden = false;
+    leaderCaption.replaceChildren();
+    cover.replaceChildren();
+    cover.hidden = leaderCaption.hidden = !row.leader;
+    if (row.leader) {
+      cover.append(historyTrackCover(row.leader));
+      leaderCaption.append(historyTrackLink(row.leader), " · ", formatRecords(row.leader.count));
+    }
+    summary.hidden = false;
     void load();
+  }
+
+  function rememberScroll() {
+    if (!feed.clientWidth) return;
+    const end = feed.scrollWidth - feed.clientWidth;
+    views.get(mode).scroll = end - feed.scrollLeft < 2 ? null : feed.scrollLeft;
+  }
+
+  function renderMode() {
+    for (const [key, view] of views) {
+      view.button.setAttribute("aria-pressed", String(key === mode));
+    }
+    const view = views.get(mode);
+    const row = view.rows.find(item => item.period === view.selected) || view.rows.at(-1);
+    feed.setAttribute("aria-label", mode === "months" ? "Выбрать месяц" : "Выбрать год");
+    periodFeed.render(view.rows, row.period, view.scroll);
+    select(row.period);
   }
 
   async function loadOverview() {
@@ -356,7 +405,7 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
     periodsRequest = current;
     stale = false;
     periodsRetry.hidden = true;
-    if (periods.hidden) periodsStatus.textContent = "Загружаем историю по месяцам и годам…";
+    if (feed.hidden) periodsStatus.textContent = "Загружаем историю по месяцам и годам…";
     try {
       const data = await loadPeriods(current.signal);
       if (current !== periodsRequest) return;
@@ -364,18 +413,19 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
         stale = true;
         return;
       }
-      periods.hidden = !data.months.length;
-      if (periods.hidden) {
+      if (!data.months.length) {
+        request?.abort();
+        request = undefined;
+        modeSwitch.hidden = feed.hidden = summary.hidden = rankings.hidden = gap.hidden = retry.hidden = true;
+        status.textContent = "";
         periodsStatus.textContent = "Сохранённых прослушиваний пока нет.";
         return;
       }
+      rememberScroll();
+      modeSwitch.hidden = feed.hidden = false;
       periodsStatus.textContent = "";
-      const months = fillHistoryPeriods(data.months);
-      const years = fillHistoryPeriods(data.years);
-      monthFeed.render(months);
-      yearFeed.render(years);
-      const exists = [...months, ...years].some(row => row.period === selected);
-      select(exists ? selected : data.months.at(-1).period);
+      for (const [key, view] of views) view.rows = fillHistoryPeriods(data[key]);
+      renderMode();
     } catch (error) {
       if (current !== periodsRequest) return;
       if (error.status === 401) {
@@ -392,6 +442,14 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
 
   retry.addEventListener("click", load);
   periodsRetry.addEventListener("click", loadOverview);
+  for (const [key, view] of views) {
+    view.button.addEventListener("click", () => {
+      if (key === mode) return;
+      rememberScroll();
+      mode = key;
+      renderMode();
+    });
+  }
   return {
     activate(show) {
       active = show;
@@ -406,14 +464,20 @@ function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
     reset() {
       request?.abort();
       periodsRequest?.abort();
-      request = periodsRequest = lastImport = selected = undefined;
+      request = periodsRequest = lastImport = undefined;
       active = false;
       stale = true;
-      periods.hidden = periodsRetry.hidden = periodHeading.hidden = true;
+      mode = "months";
+      for (const view of views.values()) {
+        view.rows = [];
+        view.selected = view.scroll = null;
+      }
+      feed.hidden = modeSwitch.hidden = periodsRetry.hidden = summary.hidden = true;
       retry.hidden = metrics.hidden = rankings.hidden = gap.hidden = true;
       periodsStatus.textContent = periodHeading.textContent = status.textContent = gap.textContent = "";
-      get("months-feed").replaceChildren();
-      get("years-feed").replaceChildren();
+      feed.replaceChildren();
+      cover.replaceChildren();
+      leaderCaption.replaceChildren();
       for (const id of ["track-rank", "artist-rank", "genre-rank"]) get(id).replaceChildren();
       for (const id of ["record-count", "track-count", "day-count"]) get(id).textContent = "";
     },
