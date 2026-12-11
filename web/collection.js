@@ -2,15 +2,10 @@
 
 const collectionFilters = {
   liked: (entry) => entry.liked,
-  missing: (entry) => entry.liked && entry.missing?.length,
-  unavailable: (entry) => entry.availability === "unavailable",
-  changed: (entry) => entry.changed,
-  removed: (entry) => !entry.liked,
-  all: () => true,
+  ai: (entry) => Boolean(entry.aiLabel),
+  attention: (entry) => !entry.liked || entry.changed || entry.availability === "unavailable" ||
+    entry.missing?.length || entry.saved?.length,
 };
-
-const collectionFields = { title: "название", artists: "исполнители", album: "альбом", cover: "обложка", year: "год" };
-const collectionAIText = { full: "Создан с ИИ", partial: "Частично ИИ", possible: "Возможно, ИИ" };
 
 function collectionLink(kind, { id, name }) {
   const linked = /^[1-9]\d*$/.test(id || "");
@@ -20,65 +15,89 @@ function collectionLink(kind, { id, name }) {
   return node;
 }
 
-function collectionTrackMeta({ artists = [], album, releaseYear }) {
-  const meta = document.createElement("span");
-  meta.className = "history-track-meta";
-  artists.forEach((artist, index) => {
-    if (index) meta.append(", ");
-    meta.append(collectionLink("artist", artist));
-  });
-  if (album) {
-    if (meta.hasChildNodes()) meta.append(" · ");
-    meta.append(collectionLink("album", album));
+function collectionField(label, values, saved) {
+  const field = document.createElement("div");
+  const term = document.createElement("dt");
+  const value = document.createElement("dd");
+  term.textContent = label;
+  value.append(...(values.length ? values : ["—"]));
+  if (saved) value.title = "Из сохранённых данных";
+  field.append(term, value);
+  return field;
+}
+
+function collectionTrackMeta({ artists = [], album, releaseYear, saved = [] }) {
+  const credits = [];
+  for (const artist of artists) {
+    if (credits.length) credits.push(", ");
+    credits.push(collectionLink("artist", artist));
   }
-  if (releaseYear) meta.append((meta.hasChildNodes() ? " · " : "") + releaseYear);
+  const meta = document.createElement("dl");
+  meta.className = "collection-track-meta";
+  meta.append(
+    collectionField("Исполнитель", credits, saved.includes("artists")),
+    collectionField("Альбом", album ? [collectionLink("album", album)] : [], saved.includes("album")),
+    collectionField("Год", releaseYear ? [String(releaseYear)] : [], saved.includes("year")),
+  );
   return meta;
 }
 
-function collectionAvailability({ availability, availabilitySaved }) {
-  if (availability === "unknown") return "Доступность неизвестна";
-  if (availability === "unavailable") return availabilitySaved ? "Ранее отмечен недоступным" : "Недоступен по данным Яндекса";
+function collectionAIIcon(label) {
+  const icon = document.createElement("span");
+  icon.className = "collection-ai-icon";
+  icon.setAttribute("role", "img");
+  icon.setAttribute("aria-label", label);
+  icon.title = label;
+  icon.textContent = "✦";
+  return icon;
 }
 
-function collectionFieldNote(fields, prefix) {
-  if (!fields?.length) return;
-  if (fields.includes("card")) return "Нет карточки в последней загрузке";
-  return prefix + fields.map((key) => collectionFields[key]).join(", ");
-}
-
-function collectionTrackNotes(entry) {
+function collectionTrackStatus(entry) {
   return [
-    !entry.liked && "Исчез из «Мне нравится»",
-    collectionAvailability(entry),
-    entry.changed && "Изменился в каталоге",
-    collectionFieldNote(entry.missing, "Нет в последнем ответе — "),
-    collectionFieldNote(entry.saved, "Из сохранённых данных — "),
-    { unknown: "Нет сведений об ИИ", none: "Без метки ИИ" }[entry.aiState],
+    !entry.liked && "В архиве",
+    entry.availability === "unavailable" && (entry.availabilitySaved ? "Ранее недоступен" : "Недоступен"),
+    entry.changed && "Изменился",
   ].filter(Boolean).join(" · ");
+}
+
+function collectionTrackHeading(entry) {
+  const heading = document.createElement("div");
+  heading.className = "history-track-heading";
+  const title = collectionLink("track", {
+    id: entry.title ? entry.id : "",
+    name: entry.title || "Трек недоступен (" + entry.id + ")",
+  });
+  title.className = "collection-track-title";
+  if (title.tagName === "SPAN") title.tabIndex = -1;
+  if (entry.saved?.includes("title")) title.title = "Из сохранённых данных";
+  heading.append(title);
+  if (entry.aiLabel) heading.append(collectionAIIcon(entry.aiLabel));
+  return heading;
 }
 
 function renderCollectionTrack(entry) {
   const row = document.createElement("li");
   const details = document.createElement("div");
-  details.className = "history-track-text";
-  const heading = document.createElement("div");
-  heading.className = "history-track-heading";
-  const title = collectionLink("track", { id: entry.id, name: entry.title || "Трек № " + entry.id });
-  title.className = "history-track-title";
-  heading.append(title);
-  if (entry.aiLabel) heading.append(historyAIBadge(entry.aiLabel, collectionAIText[entry.aiState] || entry.aiLabel));
-  const notes = document.createElement("span");
-  notes.className = "history-track-meta";
-  notes.textContent = collectionTrackNotes(entry);
-  details.append(heading, collectionTrackMeta(entry), notes);
-  row.append(historyTrackCover(entry), details);
+  details.className = "collection-track-details history-track-text";
+  details.append(collectionTrackHeading(entry));
+  if (entry.title || entry.artists?.length || entry.album || entry.releaseYear || entry.coverUrl) {
+    row.append(historyTrackCover(entry));
+    details.append(collectionTrackMeta(entry));
+    const status = collectionTrackStatus(entry);
+    if (status) {
+      const note = document.createElement("span");
+      note.className = "history-track-meta";
+      note.textContent = status;
+      details.append(note);
+    }
+  }
+  row.append(details);
   return row;
 }
 
 function createCollectionTracks({ loadEntries, onUnauthorized }) {
   const list = document.getElementById("collection-track-list");
-  const catalog = document.getElementById("collection-catalog-filter");
-  const ai = document.getElementById("collection-ai-filter");
+  const filters = document.querySelectorAll("#collection-track-filters button");
   const status = document.getElementById("collection-tracks-status");
   const more = document.getElementById("collection-tracks-more");
   const retry = document.getElementById("collection-tracks-retry");
@@ -87,11 +106,11 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
   let active = false;
   let request, timer, entries, drawn;
   let limit = pageSize;
+  let activeFilter = "liked";
 
   function render() {
     if (!entries) return;
-    const matchesCatalog = collectionFilters[catalog.value];
-    const matches = entries.filter((entry) => matchesCatalog(entry) && (!ai.value || entry.aiState === ai.value));
+    const matches = entries.filter(collectionFilters[activeFilter]);
     const visible = matches.slice(0, limit);
     const next = JSON.stringify(visible);
     if (next !== drawn) {
@@ -101,7 +120,7 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
     more.hidden = matches.length <= limit;
     const total = count.format(matches.length);
     status.textContent = matches.length ? "Показано " + count.format(visible.length) + " из " + total + "." :
-      entries.length ? "Нет треков с такими фильтрами." : "Сохранённых треков пока нет.";
+      entries.length ? "Нет треков для этого фильтра." : "Сохранённых треков пока нет.";
   }
 
   function stop() {
@@ -138,18 +157,19 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
     }
   }
 
-  function changeFilters() {
+  function selectFilter(filter) {
+    activeFilter = filter;
+    for (const button of filters) button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
     limit = pageSize;
     render();
   }
 
-  catalog.addEventListener("change", changeFilters);
-  ai.addEventListener("change", changeFilters);
+  for (const button of filters) button.addEventListener("click", () => selectFilter(button.dataset.filter));
   more.addEventListener("click", () => {
     const previousLength = list.children.length;
     limit += pageSize;
     render();
-    list.children[previousLength]?.querySelector("a")?.focus();
+    list.children[previousLength]?.querySelector(".collection-track-title")?.focus();
   });
   retry.addEventListener("click", refresh);
   document.addEventListener("visibilitychange", () => {
@@ -167,9 +187,7 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
       active = false;
       stop();
       entries = drawn = undefined;
-      limit = pageSize;
-      catalog.value = "liked";
-      ai.value = "";
+      selectFilter("liked");
       list.replaceChildren();
       status.textContent = "";
       retry.hidden = more.hidden = true;

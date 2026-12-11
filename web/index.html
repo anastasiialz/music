@@ -182,29 +182,10 @@
       </section>
       <section id="collection-tracks" class="panel collection-tracks" aria-labelledby="collection-tracks-title">
         <h2 id="collection-tracks-title">Треки коллекции</h2>
-        <p class="note">В списке — треки из «Мне нравится» и архив. Метки ИИ загружаются постепенно.</p>
-        <div class="collection-filters">
-          <label>Треки
-            <select id="collection-catalog-filter">
-              <option value="liked">Сейчас в «Мне нравится»</option>
-              <option value="missing">Нет карточки, названия или исполнителей</option>
-              <option value="unavailable">Недоступны по данным Яндекса</option>
-              <option value="changed">Изменились в каталоге</option>
-              <option value="removed">Исчезли из «Мне нравится»</option>
-              <option value="all">Все, включая архив</option>
-            </select>
-          </label>
-          <label>Использование ИИ
-            <select id="collection-ai-filter">
-              <option value="">Любые сведения</option>
-              <option value="full">Полностью создан с ИИ</option>
-              <option value="partial">Частично создан с ИИ</option>
-              <option value="possible">Возможно, создан с ИИ</option>
-              <option value="other">Другая метка ИИ</option>
-              <option value="none">Без метки ИИ</option>
-              <option value="unknown">Нет сведений об ИИ</option>
-            </select>
-          </label>
+        <div id="collection-track-filters" class="collection-filters" role="group" aria-label="Фильтры треков">
+          <button type="button" class="button secondary" data-filter="liked" aria-controls="collection-track-list" aria-pressed="true">Мне нравится</button>
+          <button type="button" class="button secondary" data-filter="ai" aria-controls="collection-track-list" aria-pressed="false">С меткой ИИ</button>
+          <button type="button" class="button secondary" data-filter="attention" aria-controls="collection-track-list" aria-pressed="false">Требуют внимания</button>
         </div>
         <p id="collection-tracks-status" class="note" role="status"></p>
         <button id="collection-tracks-retry" class="button secondary" type="button" hidden>Повторить загрузку треков</button>
