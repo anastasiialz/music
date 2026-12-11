@@ -194,6 +194,17 @@
         <button id="collection-tracks-retry" class="button secondary" type="button" hidden>Повторить загрузку треков</button>
         <ul id="collection-track-list" class="history-tracks" aria-labelledby="collection-tracks-title"></ul>
         <button id="collection-tracks-more" class="button secondary" type="button" hidden>Показать ещё треки</button>
+        <dialog id="collection-reference" class="collection-reference" aria-labelledby="collection-reference-title">
+          <header>
+            <h2 id="collection-reference-title"></h2>
+            <form method="dialog">
+              <button class="button secondary" autofocus>Закрыть</button>
+            </form>
+          </header>
+          <p id="collection-reference-status" class="note" role="status"></p>
+          <div id="collection-reference-content"></div>
+          <button id="collection-reference-retry" class="button secondary" type="button" hidden>Повторить поиск</button>
+        </dialog>
       </section>
     </div>
     <div id="listening-history" class="history-view" role="tabpanel" aria-labelledby="history-tab" tabindex="0" hidden>

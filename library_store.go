@@ -30,8 +30,11 @@ var librarySchemaV4 string
 //go:embed migrations/005_collection.sql
 var librarySchemaV5 string
 
+//go:embed migrations/006_collection_references.sql
+var librarySchemaV6 string
+
 // The index plus one is the on-disk schema version. Append new migrations.
-var libraryMigrations = []string{librarySchemaV1, librarySchemaV2, librarySchemaV3, librarySchemaV4, librarySchemaV5}
+var libraryMigrations = []string{librarySchemaV1, librarySchemaV2, librarySchemaV3, librarySchemaV4, librarySchemaV5, librarySchemaV6}
 
 type libraryStore struct {
 	db               *sql.DB

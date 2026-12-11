@@ -21,7 +21,7 @@ func TestTrackIdentitiesMigrateAndSurviveNewLikesSnapshots(t *testing.T) {
 	if err := store.saveLikes(ctx, snapshot, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `DROP TABLE collection_credits; DROP TABLE collection_catalog;
+	if _, err := store.db.ExecContext(ctx, `DROP TABLE collection_references; DROP TABLE collection_credits; DROP TABLE collection_catalog;
 		DROP TABLE track_identities; PRAGMA user_version = 3;`); err != nil {
 		t.Fatal(err)
 	}

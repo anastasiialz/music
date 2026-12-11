@@ -86,7 +86,19 @@ function collectionTrackHeading(entry) {
   return heading;
 }
 
-function renderCollectionTrack(entry, extra = []) {
+function appendReferenceButton(details, entry, openReference) {
+  if (entry.uploaded || !entry.title || !entry.artists?.length || !/^[1-9]\d*$/.test(entry.id)) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button secondary collection-reference-button";
+  button.textContent = "О треке";
+  button.setAttribute("aria-label", "О треке «" + entry.title + "»");
+  button.setAttribute("aria-haspopup", "dialog");
+  button.addEventListener("click", () => openReference(entry));
+  details.append(button);
+}
+
+function renderCollectionTrack(entry, openReference, extra = []) {
   const row = document.createElement("li");
   const details = document.createElement("div");
   details.className = "collection-track-details history-track-text";
@@ -101,12 +113,13 @@ function renderCollectionTrack(entry, extra = []) {
       note.textContent = status;
       details.append(note);
     }
+    appendReferenceButton(details, entry, openReference);
   }
   row.append(details);
   return row;
 }
 
-function renderCollectionDuplicateGroup(group) {
+function renderCollectionDuplicateGroup(group, openReference) {
   const item = document.createElement("li");
   item.className = "collection-duplicate-group";
   const heading = document.createElement("h3");
@@ -115,7 +128,7 @@ function renderCollectionDuplicateGroup(group) {
   versions.className = "history-tracks";
   for (const entry of group.tracks) {
     const version = entry.version && !entry.title.toLowerCase().includes(entry.version.toLowerCase()) ? entry.version : "";
-    versions.append(renderCollectionTrack(entry, [version, entry.uploaded && "Личная загрузка"]));
+    versions.append(renderCollectionTrack(entry, openReference, [version, entry.uploaded && "Личная загрузка"]));
   }
   item.append(heading, versions);
   return item;
@@ -126,7 +139,105 @@ function collectionDuplicateGroups(entries, groups) {
   return groups.map((group) => ({ ...group, tracks: group.trackIds.map((id) => byID.get(id)) }));
 }
 
-function createCollectionTracks({ loadEntries, onUnauthorized }) {
+function referenceLink(text, href) {
+  const link = document.createElement("a");
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = text;
+  return link;
+}
+
+function referenceParagraph(text, language) {
+  const paragraph = document.createElement("p");
+  if (language) paragraph.lang = language;
+  paragraph.textContent = text;
+  return paragraph;
+}
+
+function renderReferenceSource(source) {
+  const block = document.createElement("div");
+  block.className = "collection-reference-source";
+  for (const fact of source.facts || []) block.append(referenceParagraph(fact));
+  if (source.text) block.append(referenceParagraph(source.text, source.language));
+  if (source.history) {
+    const history = referenceParagraph(source.history, source.language);
+    const section = referenceLink("Раздел статьи", source.historyUrl);
+    block.append(history, section);
+  }
+  const attribution = document.createElement("div");
+  attribution.className = "collection-reference-attribution";
+  const language = source.language === "en" ? " (англ.)" : "";
+  attribution.append(referenceLink(source.name + language, source.url));
+  if (source.licenseUrl) attribution.append(" · ", referenceLink("CC BY-SA 4.0", source.licenseUrl));
+  block.append(attribution);
+  return block;
+}
+
+function renderReferenceEntry(entry) {
+  const section = document.createElement("section");
+  const heading = document.createElement("h3");
+  heading.textContent = { track: "Трек", artist: "Исполнитель", album: "Альбом" }[entry.kind];
+  if (entry.kind !== "track") heading.append(" · ", entry.name);
+  section.append(heading, ...entry.sources.map(renderReferenceSource));
+  return section;
+}
+
+function createCollectionReference({ loadReference, onUnauthorized }) {
+  const dialog = document.getElementById("collection-reference");
+  const title = document.getElementById("collection-reference-title");
+  const status = document.getElementById("collection-reference-status");
+  const content = document.getElementById("collection-reference-content");
+  const retry = document.getElementById("collection-reference-retry");
+  let request, track;
+
+  async function search() {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
+    retry.hidden = true;
+    status.textContent = "Ищем сведения в открытых источниках…";
+    try {
+      const result = await loadReference(track.id, controller.signal);
+      if (controller.signal.aborted) return;
+      const entries = result.entries || [];
+      content.replaceChildren(...entries.map(renderReferenceEntry));
+      retry.hidden = !result.unavailable;
+      status.textContent = result.unavailable ? "Не удалось проверить все источники." :
+        entries.length ? "" : "Подтверждённых сведений в открытых источниках не найдено.";
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error.status === 401) {
+        dialog.close();
+        onUnauthorized(error.message);
+        return;
+      }
+      status.textContent = error.status === 404 ? "Для этого трека пока нет справки." : "Не удалось открыть справку.";
+      retry.hidden = error.status === 404;
+    }
+  }
+
+  retry.addEventListener("click", search);
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) request?.abort();
+  });
+  return {
+    open(entry) {
+      track = entry;
+      title.textContent = entry.title;
+      content.replaceChildren();
+      if (!dialog.open) dialog.showModal();
+      search();
+    },
+    close() {
+      request?.abort();
+      dialog.close();
+    },
+  };
+}
+
+function createCollectionTracks({ loadEntries, loadReference, onUnauthorized }) {
+  const reference = createCollectionReference({ loadReference, onUnauthorized });
   const list = document.getElementById("collection-track-list");
   const filters = document.querySelectorAll("#collection-track-filters button");
   const status = document.getElementById("collection-tracks-status");
@@ -146,7 +257,8 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
     const visible = matches.slice(0, limit);
     const next = JSON.stringify(visible);
     if (next !== drawn) {
-      const rows = visible.map((entry) => grouped ? renderCollectionDuplicateGroup(entry) : renderCollectionTrack(entry));
+      const rows = visible.map((entry) => grouped ?
+        renderCollectionDuplicateGroup(entry, reference.open) : renderCollectionTrack(entry, reference.open));
       list.replaceChildren(...rows);
       drawn = next;
     }
@@ -221,6 +333,7 @@ function createCollectionTracks({ loadEntries, onUnauthorized }) {
     },
     reset() {
       active = false;
+      reference.close();
       stop();
       entries = duplicateGroups = drawn = undefined;
       selectFilter("liked");

@@ -325,7 +325,8 @@ func TestCollectionMigratesCatalogAndDoesNotTreatAnEmptyResultAsAChange(t *testi
 	if err := store.saveLikes(t.Context(), snapshot, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE collection_credits; DROP TABLE collection_catalog; PRAGMA user_version = 4`); err != nil {
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE collection_references; DROP TABLE collection_credits;
+		DROP TABLE collection_catalog; PRAGMA user_version = 4`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.db.Close(); err != nil {
@@ -384,7 +385,8 @@ func TestCollectionMigrationFitsStartupDeadlineForLargeLibrary(t *testing.T) {
 	if err := store.saveLikes(t.Context(), snapshot, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE collection_credits; DROP TABLE collection_catalog; PRAGMA user_version = 4`); err != nil {
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE collection_references; DROP TABLE collection_credits;
+		DROP TABLE collection_catalog; PRAGMA user_version = 4`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.db.Close(); err != nil {

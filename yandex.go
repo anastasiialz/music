@@ -264,6 +264,7 @@ type track struct {
 	Version    string       `json:"version,omitempty"`
 	CoverURI   string       `json:"coverUri,omitempty"`
 	DurationMS int          `json:"durationMs"`
+	ISRC       string       `json:"isrc,omitempty"`
 	ID         catalogID    `json:"id"`
 	Genre      string       `json:"genre"`
 	Albums     []trackAlbum `json:"albums"`

@@ -1,0 +1,306 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	fixtureRecording = "85f0ac5d-4a03-4fe7-a2f2-21339fe85dec"
+	fixtureArtist    = "c9620f88-343b-4a58-8d3e-073955a2ea0d"
+	fixtureAlbum     = "fc5e74eb-0fdb-467e-8dfe-94f1c9f786b8"
+)
+
+func TestTrackReferenceSurvivesAlbumTypo(t *testing.T) {
+	root := t.TempDir()
+	store := openTestLibrary(t, root)
+	now := time.Now()
+	item := track{ID: "101", Title: "Test Song", DurationMS: 182500,
+		Artists: []artist{{ID: "21", Name: "Test Artist"}},
+		Albums:  []trackAlbum{{ID: "31", Title: "Albmu", Year: 2001}}}
+	snapshot := librarySnapshot{accountUID: 42, tracks: []track{item}, saved: map[string]bool{"101": true}}
+	if err := store.saveLikes(t.Context(), snapshot, now); err != nil {
+		t.Fatal(err)
+	}
+	const recording = "85f0ac5d-4a03-4fe7-a2f2-21339fe85dec"
+	const artistID = "c9620f88-343b-4a58-8d3e-073955a2ea0d"
+	requests := 0
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		requests++
+		switch r.URL.Path {
+		case "/ws/2/recording":
+			if strings.Contains(r.URL.Query().Get("query"), `release:"Albmu"`) {
+				return upstreamResult(200, `{"count":0,"recordings":[]}`)
+			}
+			return upstreamResult(200, `{"count":1,"recordings":[{"id":"`+recording+`","title":"Test Song",
+				"length":182000,"artist-credit":[{"name":"Test Artist","artist":{"id":"`+artistID+`","name":"Test Artist"}}],
+				"releases":[{"title":"Album","date":"2001"}]}]}`)
+		case "/ws/2/recording/" + recording, "/ws/2/artist/" + artistID:
+			return upstreamResult(200, `{"relations":[]}`)
+		default:
+			t.Fatalf("unexpected request to %s", r.URL)
+			return nil, nil
+		}
+	}).http
+	a := &app{libraryStore: store, sessions: map[string]*loginSession{
+		"owner": {uid: 42, token: "test", expiresAt: now.Add(time.Hour)},
+		"other": {uid: 99, token: "test", expiresAt: now.Add(time.Hour)},
+	}, musicBrainz: &musicBrainzClient{http: client, musicBrainzURL: "https://musicbrainz.test/ws/2"}}
+	call := collectionRequester(t, a)
+	const path = "/api/collection/tracks/101/reference"
+	call("GET", "/api/collection/tracks", "owner", 200)
+	call("POST", path, "other", 404)
+	if requests != 0 {
+		t.Fatalf("external requests before the owner opened the reference: %d", requests)
+	}
+	first := string(call("POST", path, "owner", 200))
+	if !strings.Contains(first, "https://musicbrainz.org/recording/"+recording) || strings.Contains(first, `"kind":"album"`) {
+		t.Fatalf("expected a recording reference without an unconfirmed album: %s", first)
+	}
+	if err := store.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.libraryStore = openTestLibrary(t, root)
+	before := requests
+	if got := string(call("POST", path, "owner", 200)); got != first || requests != before {
+		t.Fatalf("saved reference after reopening the database: %s, requests %d vs %d", got, requests, before)
+	}
+}
+
+func TestTrackReferenceUsesLinkedArticlesAndKeepsCachedTextDuringOutage(t *testing.T) {
+	outage := false
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		if outage {
+			return upstreamResult(502, "unavailable")
+		}
+		return referenceFixtureResponse(t, r)
+	}).http
+	item := track{ID: "101", Title: "Test Song", DurationMS: 182500,
+		Artists: []artist{{ID: "21", Name: "Test Artist"}}, Albums: []trackAlbum{{ID: "31", Title: "Album", Year: 2001}}}
+	a := referenceFixtureApp(t, client, item)
+	call := collectionRequester(t, a)
+	const path = "/api/collection/tracks/101/reference"
+	found := decodeTrackReference(t, call("POST", path, "owner", 200))
+	if found.Unavailable || len(found.Entries) != 3 {
+		t.Fatalf("wanted a track, artist and album: %+v", found)
+	}
+	song := found.Entries[0].Sources[0]
+	if song.Name != "Википедия о песне" || song.Language != "en" ||
+		song.Text != "This is the song by Test Artist." || song.URL != "https://en.wikipedia.org/wiki/Test_Song?oldid=91" ||
+		song.History != "It was written in 2000." || !strings.HasSuffix(song.HistoryURL, "#Background_and_release") ||
+		song.LicenseURL != wikipediaLicense {
+		t.Fatalf("wanted the verified work article with its attribution: %+v", song)
+	}
+	artist := found.Entries[1].Sources[0]
+	if artist.Language != "ru" || artist.Text != "Тестовый исполнитель образован в 1999 году." {
+		t.Fatalf("wanted the Russian artist article: %+v", artist)
+	}
+	if album := found.Entries[2].Sources[0]; album.Name != "MusicBrainz" || len(album.Facts) != 1 ||
+		album.Facts[0] != "Первый выпуск — 2001-02-03" {
+		t.Fatalf("wanted the dated release group: %+v", album)
+	}
+
+	// Expire the cached response while preserving it for the offline fallback.
+	checked := time.Now().Add(-91 * 24 * time.Hour).UnixNano()
+	if _, err := a.libraryStore.db.Exec("UPDATE collection_references SET checked_at_ns = ?", checked); err != nil {
+		t.Fatal(err)
+	}
+	outage = true
+	stale := decodeTrackReference(t, call("POST", path, "owner", 200))
+	if !stale.Unavailable || len(stale.Entries) != 3 || stale.Entries[0].Sources[0].Text != song.Text {
+		t.Fatalf("wanted saved sources during a provider outage: %+v", stale)
+	}
+	var persisted int64
+	if err := a.libraryStore.db.QueryRow("SELECT checked_at_ns FROM collection_references").Scan(&persisted); err != nil || persisted != checked {
+		t.Fatalf("provider outage refreshed cache timestamp to %d: %v", persisted, err)
+	}
+}
+
+func TestTrackReferenceSkipsCompetingRecordingsAndPrivateTracks(t *testing.T) {
+	const candidate = `{"title":"Test Song","length":182000,"artist-credit":[{"name":"Test Artist"}],"id":`
+	requests := 0
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.Path != "/ws/2/recording" {
+			t.Fatalf("ambiguous recordings should not trigger requests for specific entities: %s", r.URL)
+		}
+		return upstreamResult(200, `{"count":2,"recordings":[`+candidate+`"`+fixtureRecording+`"},`+candidate+`"0f379eb0-bed9-4cea-9c32-d8eddc6671f4"}]}`)
+	}).http
+	public := track{ID: "101", Title: "Test Song", DurationMS: 182000, Artists: []artist{{Name: "Test Artist"}}}
+	private := track{ID: "102", Title: "Private Song", Source: "UGC", Artists: []artist{{Name: "Test Artist"}}}
+	version := public
+	version.ID, version.Version = "103", "Live 1981"
+	call := collectionRequester(t, referenceFixtureApp(t, client, public, private, version))
+	call("POST", "/api/collection/tracks/101/reference", "", 401)
+	call("POST", "/api/collection/tracks/102/reference", "owner", 404)
+	if requests != 0 {
+		t.Fatalf("private track generated %d provider requests", requests)
+	}
+	for _, id := range []string{"101", "103", "101"} {
+		body := call("POST", "/api/collection/tracks/"+id+"/reference", "owner", 200)
+		if got := decodeTrackReference(t, body); got.Unavailable || len(got.Entries) != 0 {
+			t.Fatalf("expected no verified references: %s", body)
+		}
+	}
+	if requests != 2 {
+		t.Fatalf("wanted the ambiguous response to be cached: %d requests", requests)
+	}
+}
+
+func TestTrackReferencePrefersISRC(t *testing.T) {
+	snapshot := track{ID: "101", Title: "Test Song", Artists: []artist{{Name: "Test Artist"}}}
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/ws/2/recording":
+			if got := r.URL.Query().Get("query"); got != `isrc:"USABC0100001"` {
+				t.Fatalf("want lookup by stable recording identifier, got %s", got)
+			}
+			return upstreamResult(200, `{"count":1,"recordings":[{"id":"`+fixtureRecording+`","title":"Test Song",
+				"artist-credit":[{"artist":{"name":"Test Artist"}}],"isrcs":[{"id":"USABC0100001"}]}]}`)
+		case "/ws/2/recording/" + fixtureRecording:
+			return upstreamResult(200, `{"relations":[]}`)
+		}
+		t.Fatalf("unexpected provider request to %s", r.URL)
+		return nil, nil
+	}).http
+	a := referenceFixtureApp(t, client, snapshot)
+	if _, err := a.libraryStore.db.Exec(`UPDATE collection_catalog SET last_card = json_set(last_card, '$.isrc', 'US-ABC-01-00001')`); err != nil {
+		t.Fatal(err)
+	}
+	body := collectionRequester(t, a)("POST", "/api/collection/tracks/101/reference", "owner", 200)
+	if !strings.Contains(string(body), "https://musicbrainz.org/recording/"+fixtureRecording) {
+		t.Fatalf("expected the recording reference: %s", body)
+	}
+}
+
+func TestTrackReferenceCanShowAlbumWithoutRecording(t *testing.T) {
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/ws/2/recording":
+			return upstreamResult(200, `{"count":0,"recordings":[]}`)
+		case "/ws/2/release-group":
+			return upstreamResult(200, `{"count":1,"release-groups":[{"id":"`+fixtureAlbum+`","title":"Album","first-release-date":"2001",
+				"artist-credit":[{"artist":{"id":"`+fixtureArtist+`","name":"Test Artist"}}]}]}`)
+		}
+		return referenceFixtureResponse(t, r)
+	}).http
+	item := track{ID: "101", Title: "Unlisted", Artists: []artist{{Name: "Test Artist"}}, Albums: []trackAlbum{{Title: "Album", Year: 2001}}}
+	call := collectionRequester(t, referenceFixtureApp(t, client, item))
+	found := decodeTrackReference(t, call("POST", "/api/collection/tracks/101/reference", "owner", 200))
+	if found.Unavailable || len(found.Entries) != 2 || found.Entries[0].Kind != "artist" || found.Entries[1].Kind != "album" {
+		t.Fatalf("expected artist and album references based on the linked release group: %+v", found)
+	}
+}
+
+func TestTrackReferenceRequiresCorroboration(t *testing.T) {
+	cases := []struct {
+		name, title, artist string
+		length, count       int
+	}{
+		{name: "different title", title: "Other Song", artist: "Test Artist", length: 182000, count: 1},
+		{name: "different artist", title: "Test Song", artist: "Other Artist", length: 182000, count: 1},
+		{name: "duration outside tolerance", title: "Test Song", artist: "Test Artist", length: 179499, count: 1},
+		{name: "missing duration", title: "Test Song", artist: "Test Artist", length: 0, count: 1},
+		{name: "incomplete candidates", title: "Test Song", artist: "Test Artist", length: 182000, count: 2},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			client := mockYandex(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/ws/2/recording" {
+					t.Fatalf("unverified recording caused request to %s", r.URL)
+				}
+				body := fmt.Sprintf(`{"count":%d,"recordings":[{"id":"%s","title":%q,"length":%d,"artist-credit":[{"name":%q}]}]}`,
+					test.count, fixtureRecording, test.title, test.length, test.artist)
+				return upstreamResult(200, body)
+			}).http
+			item := track{ID: "101", Title: "Test Song", DurationMS: 182500, Artists: []artist{{Name: "Test Artist"}}}
+			call := collectionRequester(t, referenceFixtureApp(t, client, item))
+			result := decodeTrackReference(t, call("POST", "/api/collection/tracks/101/reference", "owner", 200))
+			if result.Unavailable || len(result.Entries) != 0 {
+				t.Fatalf("unverified recording returned a reference: %+v", result)
+			}
+		})
+	}
+}
+
+func TestTrackReferenceHidesSongArticleForDifferentPerformer(t *testing.T) {
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "www.wikidata.org" && r.URL.Query().Get("ids") == "Q123" {
+			return upstreamResult(200, `{"entities":{"Q123":{"sitelinks":{"enwiki":{"title":"Test Song"}},
+				"claims":{"P175":[{"mainsnak":{"datavalue":{"value":{"id":"Q876"}}}}]}}}}`)
+		}
+		return referenceFixtureResponse(t, r)
+	}).http
+	item := track{ID: "101", Title: "Test Song", DurationMS: 182500, Artists: []artist{{Name: "Test Artist"}}}
+	call := collectionRequester(t, referenceFixtureApp(t, client, item))
+	result := decodeTrackReference(t, call("POST", "/api/collection/tracks/101/reference", "owner", 200))
+	if result.Unavailable || len(result.Entries) != 2 || len(result.Entries[0].Sources) != 1 ||
+		result.Entries[0].Sources[0].Name != "MusicBrainz" {
+		t.Fatalf("expected only the verified recording source for the track: %+v", result)
+	}
+}
+
+func referenceFixtureApp(t *testing.T, client *http.Client, tracks ...track) *app {
+	t.Helper()
+	store := openTestLibrary(t, t.TempDir())
+	now := time.Now()
+	snapshot := librarySnapshot{accountUID: 42, tracks: tracks, saved: map[string]bool{}}
+	for _, item := range tracks {
+		snapshot.saved[string(item.ID)] = true
+	}
+	if err := store.saveLikes(t.Context(), snapshot, now); err != nil {
+		t.Fatal(err)
+	}
+	return &app{libraryStore: store, sessions: map[string]*loginSession{
+		"owner": {uid: 42, token: "test", expiresAt: now.Add(time.Hour)},
+	}, musicBrainz: &musicBrainzClient{http: client, musicBrainzURL: "https://musicbrainz.test/ws/2"}}
+}
+
+func decodeTrackReference(t *testing.T, body []byte) trackReference {
+	t.Helper()
+	var result trackReference
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func referenceFixtureResponse(t *testing.T, r *http.Request) (*http.Response, error) {
+	t.Helper()
+	switch r.URL.Host + r.URL.Path {
+	case "musicbrainz.test/ws/2/recording":
+		return upstreamResult(200, `{"count":1,"recordings":[{"id":"`+fixtureRecording+`","title":"Test Song",
+			"length":182000,"artist-credit":[{"artist":{"id":"`+fixtureArtist+`","name":"Test Artist"}}],
+			"releases":[{"title":"Album","date":"2001-02-03","release-group":{"id":"`+fixtureAlbum+`"}}]}]}`)
+	case "musicbrainz.test/ws/2/recording/" + fixtureRecording:
+		return upstreamResult(200, `{"relations":[{"type":"performance","work":{"relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q123"}}]}}]}`)
+	case "musicbrainz.test/ws/2/artist/" + fixtureArtist:
+		return upstreamResult(200, `{"relations":[{"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q456"}}]}`)
+	case "musicbrainz.test/ws/2/release-group/" + fixtureAlbum:
+		return upstreamResult(200, `{"title":"Album","first-release-date":"2001-02-03","relations":[]}`)
+	case "www.wikidata.org/w/api.php":
+		if r.URL.Query().Get("ids") == "Q456" {
+			return upstreamResult(200, `{"entities":{"Q456":{"sitelinks":{"ruwiki":{"title":"Тестовый исполнитель"},"enwiki":{"title":"Test Artist"}},
+				"claims":{"P571":[{"mainsnak":{"datavalue":{"value":{"time":"+1999-00-00T00:00:00Z","precision":9}}}}]}}}}`)
+		}
+		return upstreamResult(200, `{"entities":{"Q123":{"sitelinks":{"ruwiki":{"title":"Тестовая песня"},"enwiki":{"title":"Test Song"}},
+			"claims":{"P175":[{"mainsnak":{"datavalue":{"value":{"id":"Q456"}}}}]}}}}`)
+	case "ru.wikipedia.org/w/api.php":
+		if r.URL.Query().Get("titles") == "Тестовый исполнитель" {
+			return upstreamResult(200, `{"query":{"pages":[{"title":"Тестовый исполнитель","extract":"Тестовый исполнитель образован в 1999 году.","pageprops":{"wikibase_item":"Q456"}}]}}`)
+		}
+		return upstreamResult(200, `{"query":{"pages":[{"title":"Одноимённая песня","extract":"Не та песня","pageprops":{"wikibase_item":"Q999"}}]}}`)
+	case "en.wikipedia.org/w/api.php":
+		if r.URL.Query().Get("exsectionformat") != "wiki" {
+			t.Error("expected plain text with wiki-style section headings")
+		}
+		return upstreamResult(200, `{"query":{"pages":[{"title":"Test Song","lastrevid":91,"pageprops":{"wikibase_item":"Q123"},
+			"extract":"This is the song by Test Artist.\n\n== Background and release ==\nIt was written in 2000."}]}}`)
+	}
+	t.Errorf("unexpected provider request to %s", r.URL)
+	return upstreamResult(500, "unexpected request")
+}

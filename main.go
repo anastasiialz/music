@@ -380,6 +380,7 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("GET /api/profile", a.profile)
 	mux.HandleFunc("GET /api/stats", a.stats)
 	mux.HandleFunc("GET /api/collection/tracks", a.collectionTracks)
+	mux.HandleFunc("POST /api/collection/tracks/{track}/reference", a.collectionTrackReference)
 	mux.HandleFunc("GET /api/collection/uploads/{track}", a.openPersonalUpload)
 	mux.HandleFunc("POST /api/stats/refresh", a.stats)
 	mux.HandleFunc("GET /api/stats/month/{month}", a.monthStats)

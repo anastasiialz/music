@@ -74,6 +74,7 @@ const listeningStats = createListeningStats({
 });
 const likedTracks = createCollectionTracks({
   loadEntries: (signal) => api("collection/tracks", "GET", signal),
+  loadReference: (id, signal) => api("collection/tracks/" + encodeURIComponent(id) + "/reference", "POST", signal),
   onUnauthorized: showLogin,
 });
 
