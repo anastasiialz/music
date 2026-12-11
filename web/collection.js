@@ -3,6 +3,7 @@
 const collectionFilters = {
   liked: (entry) => entry.liked,
   ai: (entry) => Boolean(entry.aiLabel),
+  uploaded: (entry) => entry.uploaded,
   attention: (entry) => !entry.liked || entry.changed || entry.availability === "unavailable" ||
     entry.missing?.length || entry.saved?.length,
 };

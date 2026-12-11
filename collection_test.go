@@ -224,17 +224,17 @@ func TestCollectionKeepsPersonalUploadCardsPerAccount(t *testing.T) {
 	call("POST", "/api/stats/refresh", "owner", 200)
 	ownerRows := collectionRows(t, call("GET", path, "owner", 200))
 	checkCollectionRow(t, ownerRows[upload], map[string]any{
-		"title": "Private recording", "liked": true, "changed": nil, "missing": nil,
+		"title": "Private recording", "liked": true, "changed": nil, "missing": nil, "uploaded": true,
 		"artists": []any{map[string]any{"name": "First artist"}, map[string]any{"name": "Guest artist"}},
 	})
 	checkCollectionRow(t, ownerRows[otherUpload], map[string]any{
-		"title": "Second recording", "artists": []any{map[string]any{"id": "12", "name": "Catalog artist"}},
+		"title": "Second recording", "artists": []any{map[string]any{"id": "12", "name": "Catalog artist"}}, "uploaded": nil,
 	})
 	checkCollectionRow(t, ownerRows["10"], map[string]any{"title": "Public track"})
 
 	call("POST", "/api/stats/refresh", "other", 200)
 	otherRows := collectionRows(t, call("GET", path, "other", 200))
-	checkCollectionRow(t, otherRows[upload], map[string]any{"title": nil, "artists": nil, "missing": []any{"card"}})
+	checkCollectionRow(t, otherRows[upload], map[string]any{"title": nil, "artists": nil, "uploaded": nil, "missing": []any{"card"}})
 
 	if err := store.db.Close(); err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestCollectionKeepsPersonalUploadCardsPerAccount(t *testing.T) {
 	call("POST", "/api/stats/refresh", "owner", 200)
 	ownerRows = collectionRows(t, call("GET", path, "owner", 200))
 	checkCollectionRow(t, ownerRows[upload], map[string]any{
-		"title": "Private recording", "liked": false, "changed": nil, "saved": []any{"title", "artists"},
+		"title": "Private recording", "liked": false, "changed": nil, "uploaded": true, "saved": []any{"title", "artists"},
 	})
 	checkCollectionRow(t, ownerRows[otherUpload], map[string]any{
 		"title": "Second recording", "liked": true, "saved": []any{"title", "artists"},

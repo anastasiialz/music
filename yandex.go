@@ -267,6 +267,7 @@ type track struct {
 	Genre      string       `json:"genre"`
 	Albums     []trackAlbum `json:"albums"`
 	Artists    []artist     `json:"artists"`
+	Source     string       `json:"trackSource,omitempty"`
 }
 
 func (t track) coverURL() string {
