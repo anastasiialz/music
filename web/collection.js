@@ -87,12 +87,13 @@ function collectionTrackHeading(entry) {
 }
 
 function appendReferenceButton(heading, entry, openReference) {
-  if (!entry.title || !entry.artists?.length) return;
   const button = document.createElement("button");
   button.type = "button";
   button.className = "button secondary collection-reference-button";
-  button.textContent = "О треке";
-  button.setAttribute("aria-label", "О треке «" + entry.title + "»");
+  button.textContent = "i";
+  button.disabled = !entry.title || !entry.artists?.length;
+  button.title = button.disabled ? "Справка о треке недоступна" : "О треке";
+  button.setAttribute("aria-label", button.disabled ? button.title : "О треке «" + entry.title + "»");
   button.setAttribute("aria-haspopup", "dialog");
   button.addEventListener("click", () => openReference(entry));
   heading.append(button);
@@ -104,19 +105,15 @@ function renderCollectionTrack(entry, openReference, extra = []) {
   details.className = "collection-track-details history-track-text";
   const heading = collectionTrackHeading(entry);
   appendReferenceButton(heading, entry, openReference);
-  details.append(heading);
-  if (entry.title || entry.artists?.length || entry.album || entry.releaseYear || entry.coverUrl) {
-    row.append(historyTrackCover(entry));
-    details.append(collectionTrackMeta(entry));
-    const status = [collectionTrackStatus(entry), ...extra].filter(Boolean).join(" · ");
-    if (status) {
-      const note = document.createElement("span");
-      note.className = "history-track-meta";
-      note.textContent = status;
-      details.append(note);
-    }
+  details.append(heading, collectionTrackMeta(entry));
+  const status = [collectionTrackStatus(entry), ...extra].filter(Boolean).join(" · ");
+  if (status) {
+    const note = document.createElement("span");
+    note.className = "history-track-meta";
+    note.textContent = status;
+    details.append(note);
   }
-  row.append(details);
+  row.append(historyTrackCover(entry), details);
   return row;
 }
 
