@@ -120,7 +120,7 @@ func TestTrackReferenceUsesLinkedArticlesAndKeepsCachedTextDuringOutage(t *testi
 	}
 }
 
-func TestTrackReferenceSkipsCompetingRecordingsAndPrivateTracks(t *testing.T) {
+func TestTrackReferenceSkipsCompetingRecordings(t *testing.T) {
 	const candidate = `{"title":"Test Song","length":182000,"artist-credit":[{"name":"Test Artist"}],"id":`
 	requests := 0
 	client := mockYandex(func(r *http.Request) (*http.Response, error) {
@@ -131,15 +131,10 @@ func TestTrackReferenceSkipsCompetingRecordingsAndPrivateTracks(t *testing.T) {
 		return upstreamResult(200, `{"count":2,"recordings":[`+candidate+`"`+fixtureRecording+`"},`+candidate+`"0f379eb0-bed9-4cea-9c32-d8eddc6671f4"}]}`)
 	}).http
 	public := track{ID: "101", Title: "Test Song", DurationMS: 182000, Artists: []artist{{Name: "Test Artist"}}}
-	private := track{ID: "102", Title: "Private Song", Source: "UGC", Artists: []artist{{Name: "Test Artist"}}}
 	version := public
 	version.ID, version.Version = "103", "Live 1981"
-	call := collectionRequester(t, referenceFixtureApp(t, client, public, private, version))
+	call := collectionRequester(t, referenceFixtureApp(t, client, public, version))
 	call("POST", "/api/collection/tracks/101/reference", "", 401)
-	call("POST", "/api/collection/tracks/102/reference", "owner", 404)
-	if requests != 0 {
-		t.Fatalf("private track generated %d provider requests", requests)
-	}
 	for _, id := range []string{"101", "103", "101"} {
 		body := call("POST", "/api/collection/tracks/"+id+"/reference", "owner", 200)
 		if got := decodeTrackReference(t, body); got.Unavailable || len(got.Entries) != 0 {
@@ -148,6 +143,39 @@ func TestTrackReferenceSkipsCompetingRecordingsAndPrivateTracks(t *testing.T) {
 	}
 	if requests != 2 {
 		t.Fatalf("wanted the ambiguous response to be cached: %d requests", requests)
+	}
+}
+
+func TestTrackReferenceLooksUpPersonalUploadsForOwner(t *testing.T) {
+	searches := 0
+	client := mockYandex(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/ws/2/recording" {
+			searches++
+		}
+		return referenceFixtureResponse(t, r)
+	}).http
+	numeric := track{ID: "102", Title: "Test Song", Source: "UGC", DurationMS: 182000, Artists: []artist{{Name: "Test Artist"}}}
+	upload := numeric
+	upload.ID = "c676f738-f1d5-4c74-ad0e-dd8af5662822"
+	incomplete := track{ID: "103", Title: "Unknown", Source: "UGC"}
+	a := referenceFixtureApp(t, client, numeric, upload, incomplete)
+	a.sessions["other"] = &loginSession{uid: 99, token: "test", expiresAt: time.Now().Add(time.Hour)}
+	call := collectionRequester(t, a)
+	call("GET", "/api/collection/tracks", "owner", 200)
+	call("POST", "/api/collection/tracks/"+string(upload.ID)+"/reference", "other", 404)
+	call("POST", "/api/collection/tracks/103/reference", "owner", 404)
+	if searches != 0 {
+		t.Fatalf("wanted lookup to start when the owner opens the reference, got %d searches", searches)
+	}
+	for _, id := range []catalogID{numeric.ID, upload.ID, upload.ID} {
+		body := call("POST", "/api/collection/tracks/"+string(id)+"/reference", "owner", 200)
+		result := decodeTrackReference(t, body)
+		if result.Unavailable || len(result.Entries) == 0 || result.Entries[0].Sources[0].Language != "en" {
+			t.Fatalf("wanted the matched song reference for upload %s: %s", id, body)
+		}
+	}
+	if searches != 2 {
+		t.Fatalf("wanted each upload reference cached after its first lookup, got %d searches", searches)
 	}
 }
 

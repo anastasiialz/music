@@ -87,7 +87,7 @@ function collectionTrackHeading(entry) {
 }
 
 function appendReferenceButton(details, entry, openReference) {
-  if (entry.uploaded || !entry.title || !entry.artists?.length || !/^[1-9]\d*$/.test(entry.id)) return;
+  if (!entry.title || !entry.artists?.length) return;
   const button = document.createElement("button");
   button.type = "button";
   button.className = "button secondary collection-reference-button";

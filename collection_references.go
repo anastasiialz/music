@@ -9,12 +9,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 )
-
-var publicCollectionTrackID = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 type referenceSource struct {
 	Name       string   `json:"name"`
@@ -60,7 +57,7 @@ func (s *libraryStore) referenceInput(ctx context.Context, uid int64, id string)
 		return referenceInput{}, err
 	}
 	card, _ := projectCollectionCard(archive.latest).withSaved(archive.saved)
-	if card.Uploaded || card.Title == "" || len(card.Artists) == 0 {
+	if card.Title == "" || len(card.Artists) == 0 {
 		return referenceInput{}, sql.ErrNoRows
 	}
 	input := referenceInput{Title: card.Title, ISRC: archive.latest.ISRC, Version: card.Version,
@@ -145,12 +142,7 @@ func (a *app) collectionTrackReference(w http.ResponseWriter, r *http.Request) {
 	if uid == 0 {
 		return
 	}
-	id := r.PathValue("track")
-	if !publicCollectionTrackID.MatchString(id) {
-		problem(w, http.StatusNotFound, "Справка для этого трека недоступна.")
-		return
-	}
-	data, err := a.referenceForTrack(r.Context(), uid, id)
+	data, err := a.referenceForTrack(r.Context(), uid, r.PathValue("track"))
 	if errors.Is(err, sql.ErrNoRows) {
 		problem(w, http.StatusNotFound, "Справка для этого трека недоступна.")
 		return
