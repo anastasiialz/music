@@ -38,14 +38,15 @@ type loginSession struct {
 }
 
 type app struct {
-	yandex       yandex
-	musicBrainz  *musicBrainzClient
-	genreDataDir string
-	sessionStore sessionStore
-	libraryStore *libraryStore
-	likesSync    *likesSync
-	mu           sync.Mutex
-	sessions     map[string]*loginSession
+	yandex         yandex
+	musicBrainz    *musicBrainzClient
+	genreDataDir   string
+	sessionStore   sessionStore
+	libraryStore   *libraryStore
+	likesSync      *likesSync
+	historyCatalog historyCatalog
+	mu             sync.Mutex
+	sessions       map[string]*loginSession
 }
 
 func randomID() string {
@@ -381,6 +382,7 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("POST /api/stats/refresh", a.stats)
 	mux.HandleFunc("GET /api/stats/month/{month}", a.monthStats)
 	mux.HandleFunc("GET /api/listening-history", a.historyPage)
+	mux.HandleFunc("GET /api/listening-history/stats/{period}", a.historyStats)
 	mux.HandleFunc("GET /api/likes-sync", a.likesSyncStatus)
 	mux.HandleFunc("DELETE /api/likes-sync", a.stopLikesSync)
 	mux.HandleFunc("POST /api/likes-sync/login", a.startLikesSyncLogin)

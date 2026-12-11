@@ -50,8 +50,8 @@ let syncStatusTimer;
 let syncLoginAttempt = 0;
 let syncLastSuccess;
 
-async function api(path, method = "GET") {
-  const response = await fetch("/api/" + path, { method, cache: "no-store" });
+async function api(path, method = "GET", signal) {
+  const response = await fetch("/api/" + path, { method, cache: "no-store", signal });
   if (response.status === 204) return {};
   const data = await response.json();
   if (!response.ok) {
@@ -64,6 +64,10 @@ async function api(path, method = "GET") {
 
 const listeningHistory = createListeningHistory({
   loadPage: (cursor) => api("listening-history" + (cursor ? "?before=" + encodeURIComponent(cursor) : "")),
+  onUnauthorized: showLogin,
+});
+const listeningStats = createListeningStats({
+  loadStats: (period, signal) => api("listening-history/stats/" + period, "GET", signal),
   onUnauthorized: showLogin,
 });
 
@@ -80,6 +84,7 @@ function selectLibraryTab(tab, updateHash = false) {
     window.history.pushState(null, "", "#" + tab.getAttribute("aria-controls"));
   }
   listeningHistory.activate(showHistory);
+  listeningStats.activate(showHistory);
 }
 
 function selectTabFromHash() {
@@ -107,6 +112,7 @@ function showLogin(message = "") {
   element("collection").hidden = element("listening-history").hidden = true;
   element("collection-feedback").hidden = false;
   listeningHistory.reset();
+  listeningStats.reset();
   hideSync();
   device.hidden = true;
   dashboard.hidden = true;
@@ -157,6 +163,7 @@ function renderSyncStatus(info) {
     errors[info.error] || (info.enabled ? "Фоновый сбор включён." : "Фоновый сбор выключен.");
   renderHistorySync(info.history || {}, info.enabled);
   listeningHistory.observeImport(info.history?.lastSuccess);
+  listeningStats.observeImport(info.history?.lastSuccess);
 }
 
 function renderHistorySync(info, collectorEnabled) {

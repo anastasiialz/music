@@ -106,15 +106,7 @@ func (a *app) enrichHistoryPage(ctx context.Context, entries []historyEntry) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	// A missing track or unavailable catalog must not hide a saved listening.
-	tracks, err := a.yandex.trackMetadata(ctx, ids)
-	if err != nil {
-		return
-	}
-	metadata := make(map[string]track, len(tracks))
-	for _, t := range tracks {
-		metadata[string(t.ID)] = t
-	}
+	metadata := a.historyTrackMetadata(ctx, ids)
 	for i := range entries {
 		entry := &entries[i]
 		t := metadata[entry.ID]

@@ -208,6 +208,13 @@ type artist struct {
 	OGImage string      `json:"ogImage"`
 }
 
+func (a artist) key(name string) string {
+	if a.ID != "" && a.ID != "0" {
+		return "id:" + string(a.ID)
+	}
+	return strings.ToLower(name)
+}
+
 func (a artist) portraitURL() string {
 	if !strings.HasPrefix(a.Cover.Type, "from-album") {
 		if picture := catalogArtistImage(a.Cover.URI); picture != "" {
@@ -432,10 +439,7 @@ func summarize(tracks []track, saved map[string]bool, labels map[string]string) 
 			if name == "" {
 				continue
 			}
-			key := strings.ToLower(name)
-			if a.ID != "" && a.ID != "0" {
-				key = "id:" + string(a.ID)
-			}
+			key := a.key(name)
 			row := artistCounts[key]
 			if row.imageURL == "" {
 				row.imageURL = a.portraitURL()

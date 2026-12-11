@@ -65,6 +65,27 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 [role="tabpanel"]:focus-visible { outline: 2px solid var(--lime); outline-offset: 4px; border-radius: 17px; }
 .history-view { display: grid; gap: 16px; }
 .history-sync .likes-sync-header > div:first-child { flex: 1 1 28rem; }
+.history-stats-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.history-period-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.history-period-controls label { display: grid; gap: 3px; color: var(--muted); font-size: .875rem; }
+.history-period-controls select, .history-period-controls input {
+  min-height: 44px; padding: 5px 10px; border: 1px solid #4e465c; border-radius: 9px; font: inherit; font-size: 1rem;
+}
+.history-period-controls input { width: 6rem; }
+.history-period-controls :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.history-stats > .note { margin: 12px 0 0; }
+.history-stats > .note:empty { display: none; }
+#history-stats-retry { margin-top: 12px; }
+.history-stats .metrics { margin-bottom: 0; }
+.history-rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.history-rankings section { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.history-rankings h3 { margin: 0 0 9px; font-size: 1rem; }
+.history-rankings .rank { gap: 0; }
+.history-rankings li { padding: 9px 0; border-top: 1px solid var(--border); }
+.history-rankings .rank-value { color: var(--lime); }
+.history-rankings .rank-row { align-items: baseline; }
+.history-rankings a { display: inline-flex; min-height: 44px; align-items: center; }
+.history-rankings .history-rank-detail { color: var(--muted); font-size: .875rem; }
 .history-feed-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; }
 .history-feed-header .note { margin-bottom: 0; }
 .panel .history-feed-status { margin: 12px 0 0; }
@@ -90,6 +111,7 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
   .hero { min-height: 290px; }
   .record { right: -225px; opacity: .38; }
   .panels { grid-template-columns: 1fr; }
+  .history-rankings { grid-template-columns: 1fr; }
   .metrics { gap: 8px; }
   .metrics div { padding: 12px 9px; }
   .metrics dt { font-size: .78rem; }
