@@ -39,6 +39,7 @@ func TestCollectionFindsVersionsOnlyAmongCurrentLikes(t *testing.T) {
 	}
 	a := &app{libraryStore: store, sessions: map[string]*loginSession{
 		"owner": {uid: 42, token: "synthetic-token", expiresAt: now.Add(time.Hour)},
+		"other": {uid: 1, token: "other-token", expiresAt: now.Add(time.Hour)},
 	}, yandex: mockYandex(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("duplicates in saved likes should require no request to %s", r.URL.Path)
 		return upstreamResult(503, "")
@@ -54,6 +55,9 @@ func TestCollectionFindsVersionsOnlyAmongCurrentLikes(t *testing.T) {
 				Album              savedArtist
 			}
 		}
+	}
+	if err := json.Unmarshal(call("GET", path, "other", 200), &body); err != nil || body.Groups == nil || len(body.Groups) != 0 {
+		t.Fatalf("another account should receive an empty list: %+v, %v", body, err)
 	}
 	if err := json.Unmarshal(call("GET", path, "owner", 200), &body); err != nil {
 		t.Fatal(err)
