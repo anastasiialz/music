@@ -158,9 +158,6 @@ func (stats *historyStats) rank(metadata map[string]track, labels map[string]str
 		if a.Count != b.Count {
 			return a.Count > b.Count
 		}
-		if a.Title != b.Title {
-			return a.Title < b.Title
-		}
 		return a.ID < b.ID
 	})
 	sort.Slice(stats.Artists, func(i, j int) bool {

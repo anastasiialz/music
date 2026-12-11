@@ -382,6 +382,7 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("POST /api/stats/refresh", a.stats)
 	mux.HandleFunc("GET /api/stats/month/{month}", a.monthStats)
 	mux.HandleFunc("GET /api/listening-history", a.historyPage)
+	mux.HandleFunc("GET /api/listening-history/periods", a.historyPeriods)
 	mux.HandleFunc("GET /api/listening-history/stats/{period}", a.historyStats)
 	mux.HandleFunc("GET /api/likes-sync", a.likesSyncStatus)
 	mux.HandleFunc("DELETE /api/likes-sync", a.stopLikesSync)

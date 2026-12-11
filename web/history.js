@@ -147,29 +147,132 @@ function createListeningHistory({ loadPage, onUnauthorized }) {
   };
 }
 
-function createListeningStats({ loadStats, onUnauthorized }) {
+function createHistoryPeriodFeed(feed, navigation, choosePeriod) {
+  const [earlier, later] = navigation.querySelectorAll("button");
+  const number = new Intl.NumberFormat("ru-RU");
+  const month = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" });
+
+  function updateNavigation() {
+    const end = feed.scrollWidth - feed.clientWidth;
+    navigation.hidden = end < 2;
+    earlier.disabled = feed.scrollLeft < 1;
+    later.disabled = feed.scrollLeft >= end - 1;
+  }
+
+  earlier.addEventListener("click", () => feed.scrollBy({ left: -feed.clientWidth }));
+  later.addEventListener("click", () => feed.scrollBy({ left: feed.clientWidth }));
+  feed.addEventListener("scroll", updateNavigation, { passive: true });
+  new ResizeObserver(updateNavigation).observe(feed);
+
+  feed.addEventListener("focusin", (event) => {
+    if (!event.target.dataset.period) return;
+    feed.querySelector('[tabindex="0"]')?.setAttribute("tabindex", "-1");
+    event.target.tabIndex = 0;
+  });
+  feed.addEventListener("keydown", (event) => {
+    if (!event.target.dataset.period) return;
+    const next = {
+      ArrowLeft: event.target.previousElementSibling,
+      ArrowRight: event.target.nextElementSibling,
+      Home: feed.firstElementChild,
+      End: feed.lastElementChild,
+    }[event.key];
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  });
+  feed.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-period]");
+    if (button) choosePeriod(button.dataset.period);
+  });
+
+  return {
+    render(rows) {
+      const oldScroll = feed.scrollLeft;
+      const atEnd = feed.scrollWidth - feed.clientWidth - oldScroll < 2;
+      const focusedPeriod = feed.contains(document.activeElement) && document.activeElement.dataset.period;
+      const tabPeriod = feed.querySelector('[tabindex="0"]')?.dataset.period;
+      const peak = rows.reduce((current, row) => Math.max(current, row.records), 1);
+      const cards = rows.map(({ period, records, leader }) => {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "year-card";
+        card.dataset.period = period;
+        card.tabIndex = -1;
+        const label = document.createElement("strong");
+        const isMonth = period.length === 7;
+        const name = isMonth ? month.format(new Date(period + "-01T00:00:00Z")) : period;
+        label.textContent = isMonth ? name.charAt(0).toUpperCase() + name.slice(1) + " " + period.slice(0, 4) : name;
+        const volume = document.createElement("span");
+        volume.className = "year-likes";
+        volume.textContent = number.format(records);
+        const figure = document.createElement("span");
+        figure.className = "month-figure";
+        figure.setAttribute("aria-hidden", "true");
+        const bar = document.createElement("span");
+        bar.className = "month-bar";
+        bar.style.height = (records / peak * 100) + "%";
+        figure.append(bar);
+        const track = document.createElement("span");
+        track.className = "year-leader";
+        track.textContent = leader ? leader.title || "Трек № " + leader.id : "";
+        if (leader) track.title = track.textContent;
+        card.setAttribute("aria-label", label.textContent + ", записей " + volume.textContent +
+          (leader ? ", топ-трек " + track.textContent : ""));
+        card.append(label, volume, figure, track);
+        return card;
+      });
+      feed.replaceChildren(...cards);
+      feed.scrollLeft = atEnd ? feed.scrollWidth : oldScroll;
+      const tabCard = cards.find(card => card.dataset.period === tabPeriod) || cards.at(-1);
+      if (tabCard) tabCard.tabIndex = 0;
+      cards.find(card => card.dataset.period === focusedPeriod)?.focus({ preventScroll: true });
+      updateNavigation();
+    },
+  };
+}
+
+function fillHistoryPeriods(rows) {
+  if (!rows.length) return rows;
+  const isMonth = rows[0].period.length === 7;
+  const suffix = isMonth ? "-01T00:00:00Z" : "-01-01T00:00:00Z";
+  const start = new Date(rows[0].period + suffix);
+  const end = new Date(rows.at(-1).period + suffix);
+  const byPeriod = new Map(rows.map(row => [row.period, row]));
+  const periods = [];
+  for (let day = start; day <= end;) {
+    const period = day.toISOString().slice(0, isMonth ? 7 : 4);
+    periods.push(byPeriod.get(period) || { period, records: 0 });
+    if (isMonth) day.setUTCMonth(day.getUTCMonth() + 1);
+    else day.setUTCFullYear(day.getUTCFullYear() + 1);
+  }
+  return periods;
+}
+
+function createListeningStats({ loadPeriods, loadStats, onUnauthorized }) {
   const get = (id) => document.getElementById("history-" + id);
-  const month = get("stats-month");
-  const year = get("stats-year");
+  const periods = get("periods");
+  const periodsStatus = get("periods-status");
+  const periodsRetry = get("periods-retry");
+  const periodHeading = get("stats-period");
   const status = get("stats-status");
   const gap = get("stats-gap");
   const retry = get("stats-retry");
   const metrics = get("stats-metrics");
   const rankings = get("stats-rankings");
-  const calendar = new Intl.DateTimeFormat("ru-RU", { year: "numeric", month: "2-digit", timeZone: "Europe/Moscow" });
+  const month = new Intl.DateTimeFormat("ru-RU", { year: "numeric", month: "long", timeZone: "UTC" });
   const date = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "UTC" });
   const number = new Intl.NumberFormat("ru-RU");
   const share = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 1 });
   let active = false;
   let stale = true;
   let lastImport;
+  let selected;
+  let periodsRequest;
   let request;
-
-  function resetPeriod() {
-    const parts = Object.fromEntries(calendar.formatToParts().map(({ type, value }) => [type, value]));
-    year.value = parts.year;
-    month.value = parts.month;
-  }
+  const monthFeed = createHistoryPeriodFeed(get("months-feed"), get("months-navigation"), select);
+  const yearFeed = createHistoryPeriodFeed(get("years-feed"), get("years-navigation"), select);
 
   function renderRanking(target, rows, detail, total) {
     const items = rows.map((entry) => {
@@ -216,19 +319,12 @@ function createListeningStats({ loadStats, onUnauthorized }) {
 
   async function load() {
     request?.abort();
-    request = undefined;
     retry.hidden = metrics.hidden = rankings.hidden = gap.hidden = true;
-    if (!year.validity.valid) {
-      status.textContent = "Введите год от 1 до 9999.";
-      return;
-    }
-    const period = year.valueAsNumber.toString().padStart(4, "0") + (month.value ? "-" + month.value : "");
     const current = new AbortController();
     request = current;
-    stale = false;
-    status.textContent = "Загружаем статистику прослушиваний…";
+    status.textContent = "Загружаем сводку…";
     try {
-      const stats = await loadStats(period, current.signal);
+      const stats = await loadStats(selected, current.signal);
       if (request === current) render(stats);
     } catch (error) {
       if (request !== current) return;
@@ -236,7 +332,6 @@ function createListeningStats({ loadStats, onUnauthorized }) {
         onUnauthorized(error.message);
         return;
       }
-      stale = true;
       status.textContent = error.status ? error.message : "Не удалось загрузить статистику. Попробуйте ещё раз.";
       retry.hidden = false;
     } finally {
@@ -244,31 +339,83 @@ function createListeningStats({ loadStats, onUnauthorized }) {
     }
   }
 
-  resetPeriod();
-  month.addEventListener("change", load);
-  year.addEventListener("change", load);
+  function select(period) {
+    selected = period;
+    for (const card of periods.querySelectorAll("button[data-period]")) {
+      card.setAttribute("aria-pressed", String(card.dataset.period === period));
+    }
+    const label = period.length === 7 ? month.format(new Date(period + "-01T00:00:00Z")) : period + " год";
+    periodHeading.textContent = label.charAt(0).toUpperCase() + label.slice(1);
+    periodHeading.hidden = false;
+    void load();
+  }
+
+  async function loadOverview() {
+    periodsRequest?.abort();
+    const current = new AbortController();
+    periodsRequest = current;
+    stale = false;
+    periodsRetry.hidden = true;
+    if (periods.hidden) periodsStatus.textContent = "Загружаем историю по месяцам и годам…";
+    try {
+      const data = await loadPeriods(current.signal);
+      if (current !== periodsRequest) return;
+      if (!active) {
+        stale = true;
+        return;
+      }
+      periods.hidden = !data.months.length;
+      if (periods.hidden) {
+        periodsStatus.textContent = "Сохранённых прослушиваний пока нет.";
+        return;
+      }
+      periodsStatus.textContent = "";
+      const months = fillHistoryPeriods(data.months);
+      const years = fillHistoryPeriods(data.years);
+      monthFeed.render(months);
+      yearFeed.render(years);
+      const exists = [...months, ...years].some(row => row.period === selected);
+      select(exists ? selected : data.months.at(-1).period);
+    } catch (error) {
+      if (current !== periodsRequest) return;
+      if (error.status === 401) {
+        onUnauthorized(error.message);
+        return;
+      }
+      stale = true;
+      periodsStatus.textContent = error.status ? error.message : "Не удалось загрузить ленты истории.";
+      periodsRetry.hidden = false;
+    } finally {
+      if (current === periodsRequest) periodsRequest = undefined;
+    }
+  }
+
   retry.addEventListener("click", load);
+  periodsRetry.addEventListener("click", loadOverview);
   return {
     activate(show) {
       active = show;
-      if (active && stale && !request) void load();
+      if (active && stale && !periodsRequest) void loadOverview();
     },
     observeImport(lastSuccess) {
       if (lastSuccess === lastImport) return;
       lastImport = lastSuccess;
       stale = true;
-      if (active) void load();
+      if (active) void loadOverview();
     },
     reset() {
       request?.abort();
-      request = lastImport = undefined;
+      periodsRequest?.abort();
+      request = periodsRequest = lastImport = selected = undefined;
       active = false;
       stale = true;
+      periods.hidden = periodsRetry.hidden = periodHeading.hidden = true;
       retry.hidden = metrics.hidden = rankings.hidden = gap.hidden = true;
-      status.textContent = gap.textContent = "";
+      periodsStatus.textContent = periodHeading.textContent = status.textContent = gap.textContent = "";
+      get("months-feed").replaceChildren();
+      get("years-feed").replaceChildren();
       for (const id of ["track-rank", "artist-rank", "genre-rank"]) get(id).replaceChildren();
       for (const id of ["record-count", "track-count", "day-count"]) get(id).textContent = "";
-      resetPeriod();
     },
   };
 }

@@ -67,6 +67,7 @@ const listeningHistory = createListeningHistory({
   onUnauthorized: showLogin,
 });
 const listeningStats = createListeningStats({
+  loadPeriods: (signal) => api("listening-history/periods", "GET", signal),
   loadStats: (period, signal) => api("listening-history/stats/" + period, "GET", signal),
   onUnauthorized: showLogin,
 });

@@ -197,31 +197,33 @@
         </div>
       </section>
       <section class="panel history-stats" aria-labelledby="history-stats-title">
-        <div class="history-stats-heading">
-          <h2 id="history-stats-title">Статистика прослушиваний</h2>
-          <div class="history-period-controls">
-            <label for="history-stats-month">Месяц
-              <select id="history-stats-month" class="secondary">
-                <option value="">Весь год</option>
-                <option value="01">Январь</option>
-                <option value="02">Февраль</option>
-                <option value="03">Март</option>
-                <option value="04">Апрель</option>
-                <option value="05">Май</option>
-                <option value="06">Июнь</option>
-                <option value="07">Июль</option>
-                <option value="08">Август</option>
-                <option value="09">Сентябрь</option>
-                <option value="10">Октябрь</option>
-                <option value="11">Ноябрь</option>
-                <option value="12">Декабрь</option>
-              </select>
-            </label>
-            <label for="history-stats-year">Год
-              <input id="history-stats-year" class="secondary" type="number" min="1" max="9999" step="1" required>
-            </label>
-          </div>
+        <h2 id="history-stats-title">Статистика прослушиваний</h2>
+        <p id="history-periods-status" class="note" role="status"></p>
+        <button id="history-periods-retry" class="button secondary" type="button" hidden>Повторить загрузку лент</button>
+        <div id="history-periods" hidden>
+          <p class="note">Столбцы показывают число записей. Под каждым указан самый частый трек.</p>
+          <section class="history-period-chart" aria-labelledby="history-months-title">
+            <div class="yearly-heading">
+              <h3 id="history-months-title">По месяцам</h3>
+              <div id="history-months-navigation" class="year-navigation" role="group" aria-label="Листать месяцы" hidden>
+                <button class="text-button" type="button" aria-controls="history-months-feed">Раньше</button>
+                <button class="text-button" type="button" aria-controls="history-months-feed">Позже</button>
+              </div>
+            </div>
+            <div id="history-months-feed" class="year-feed" role="group" aria-label="Выбрать месяц"></div>
+          </section>
+          <section class="history-period-chart" aria-labelledby="history-years-title">
+            <div class="yearly-heading">
+              <h3 id="history-years-title">По годам</h3>
+              <div id="history-years-navigation" class="year-navigation" role="group" aria-label="Листать годы" hidden>
+                <button class="text-button" type="button" aria-controls="history-years-feed">Раньше</button>
+                <button class="text-button" type="button" aria-controls="history-years-feed">Позже</button>
+              </div>
+            </div>
+            <div id="history-years-feed" class="year-feed" role="group" aria-label="Выбрать год"></div>
+          </section>
         </div>
+        <h3 id="history-stats-period" class="history-stats-period" hidden></h3>
         <p id="history-stats-status" class="note" role="status"></p>
         <p id="history-stats-gap" class="note" hidden></p>
         <button id="history-stats-retry" class="button secondary" type="button" hidden>Повторить загрузку</button>
