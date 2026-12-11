@@ -13,8 +13,9 @@ const retry = element("retry");
 const dashboard = element("dashboard");
 const libraryTabs = element("library-tabs");
 const collectionTab = element("collection-tab");
+const duplicatesTab = element("duplicates-tab");
 const historyTab = element("history-tab");
-const tabs = [collectionTab, historyTab];
+const tabs = [collectionTab, duplicatesTab, historyTab];
 const syncPanel = element("likes-sync");
 const syncDevice = element("likes-sync-device");
 const syncEnable = element("likes-sync-enable");
@@ -76,6 +77,10 @@ const likedTracks = createCollectionTracks({
   loadEntries: (signal) => api("collection/tracks", "GET", signal),
   onUnauthorized: showLogin,
 });
+const duplicateTracks = createDuplicateTracks({
+  load: (signal) => api("collection/duplicates", "GET", signal),
+  onUnauthorized: showLogin,
+});
 
 function selectLibraryTab(tab, updateHash = false) {
   if (libraryTabs.hidden) return;
@@ -85,17 +90,19 @@ function selectLibraryTab(tab, updateHash = false) {
     button.tabIndex = button === tab ? 0 : -1;
     element(button.getAttribute("aria-controls")).hidden = button !== tab;
   }
-  element("collection-feedback").hidden = showHistory;
+  element("collection-feedback").hidden = tab !== collectionTab;
   if (updateHash && location.hash !== "#" + tab.getAttribute("aria-controls")) {
     window.history.pushState(null, "", "#" + tab.getAttribute("aria-controls"));
   }
   listeningHistory.activate(showHistory);
   listeningStats.activate(showHistory);
-  likedTracks.activate(!showHistory);
+  likedTracks.activate(tab === collectionTab);
+  duplicateTracks.activate(tab === duplicatesTab);
 }
 
 function selectTabFromHash() {
-  selectLibraryTab(location.hash === "#listening-history" ? historyTab : collectionTab);
+  const target = tabs.find((tab) => "#" + tab.getAttribute("aria-controls") === location.hash);
+  selectLibraryTab(target || collectionTab);
 }
 
 function showProfile(profile = {}) {
@@ -116,11 +123,12 @@ function showLogin(message = "") {
   ++generation;
   ++monthRequest;
   libraryTabs.hidden = true;
-  element("collection").hidden = element("listening-history").hidden = true;
+  for (const tab of tabs) element(tab.getAttribute("aria-controls")).hidden = true;
   element("collection-feedback").hidden = false;
   listeningHistory.reset();
   listeningStats.reset();
   likedTracks.reset();
+  duplicateTracks.reset();
   hideSync();
   device.hidden = true;
   dashboard.hidden = true;
@@ -666,11 +674,12 @@ historySetup.addEventListener("click", () => {
 for (const tab of tabs) {
   tab.addEventListener("click", () => selectLibraryTab(tab, true));
   tab.addEventListener("keydown", (event) => {
+    const index = tabs.indexOf(tab);
     const next = {
-      ArrowLeft: tabs.find((button) => button !== tab),
-      ArrowRight: tabs.find((button) => button !== tab),
-      Home: collectionTab,
-      End: historyTab,
+      ArrowLeft: tabs[(index + tabs.length - 1) % tabs.length],
+      ArrowRight: tabs[(index + 1) % tabs.length],
+      Home: tabs[0],
+      End: tabs.at(-1),
     }[event.key];
     if (!next) return;
     event.preventDefault();

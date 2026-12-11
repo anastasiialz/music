@@ -119,6 +119,14 @@ h1 { margin: 0; font-size: clamp(2.45rem, 6.4vw, 5rem); line-height: 1.08; lette
 .collection-track-meta dd { margin: 0; }
 .collection-tracks a { color: inherit; text-underline-offset: 3px; }
 #collection-tracks-more, #collection-tracks-retry { margin-top: 8px; }
+.duplicate-groups, .duplicate-versions, .duplicate-playlists { list-style: none; padding: 0; margin: 0; }
+.duplicate-groups { display: grid; gap: 14px; }
+.duplicate-group { padding: 16px; border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.duplicate-group h3 { margin: 0; font-size: 1.05rem; }
+.duplicate-group p { margin: 2px 0 8px; }
+.duplicate-versions > li { padding-block: 8px; border-top: 1px solid var(--border); }
+.duplicate-playlists { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: .875rem; }
+.duplicate-group a { color: var(--lavender); text-underline-offset: 3px; }
 @media (max-width: 520px) {
   .collection-track-meta { grid-template-columns: minmax(0, 1fr) auto; }
   .collection-track-meta > :first-child { grid-column: 1 / -1; }

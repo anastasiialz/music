@@ -16,6 +16,21 @@ function collectionLink(kind, { id, name }) {
   return node;
 }
 
+function collectionTrackLink(entry) {
+  const title = collectionLink("track", {
+    id: entry.title ? entry.id : "",
+    name: entry.title || "Трек недоступен (" + entry.id + ")",
+  });
+  if (!entry.uploaded || !entry.title) return title;
+  const link = document.createElement("a");
+  link.textContent = entry.title;
+  link.href = "/api/collection/uploads/" + encodeURIComponent(entry.id);
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.title = "Открыть плейлист в Яндекс Музыке";
+  return link;
+}
+
 function collectionField(label, values, saved) {
   const field = document.createElement("div");
   const term = document.createElement("dt");
@@ -64,13 +79,10 @@ function collectionTrackStatus(entry) {
 function collectionTrackHeading(entry) {
   const heading = document.createElement("div");
   heading.className = "history-track-heading";
-  const title = collectionLink("track", {
-    id: entry.title ? entry.id : "",
-    name: entry.title || "Трек недоступен (" + entry.id + ")",
-  });
+  const title = collectionTrackLink(entry);
   title.className = "collection-track-title";
   if (title.tagName === "SPAN") title.tabIndex = -1;
-  if (entry.saved?.includes("title")) title.title = "Из сохранённых данных";
+  if (!title.title && entry.saved?.includes("title")) title.title = "Из сохранённых данных";
   heading.append(title);
   if (entry.aiLabel) heading.append(collectionAIIcon(entry.aiLabel));
   return heading;
