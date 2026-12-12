@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +283,64 @@ func TestTrackReferenceRetriesBusyRecordingSearch(t *testing.T) {
 				}
 			} else if !result.Unavailable || len(result.FailedSources) != 1 || result.FailedSources[0] != "MusicBrainz" {
 				t.Fatalf("expected a reported provider failure: %s", body)
+			}
+		})
+	}
+}
+
+func TestTrackReferenceUsesBetaWhenPrimarySearchFails(t *testing.T) {
+	const mainHost, betaHost = "musicbrainz.org", "beta.musicbrainz.org"
+	for _, example := range []struct {
+		name               string
+		mainCode, betaCode int
+		hosts              []string
+		found              bool
+	}{
+		{name: "primary succeeds", mainCode: 200, hosts: []string{mainHost}, found: true},
+		{name: "bad request", mainCode: 400, hosts: []string{mainHost}},
+		{name: "beta succeeds", mainCode: 502, betaCode: 200, hosts: []string{mainHost, betaHost}, found: true},
+		{name: "beta succeeds after primary retries", mainCode: 503, betaCode: 200,
+			hosts: []string{mainHost, mainHost, mainHost, betaHost}, found: true},
+		{name: "beta is busy", mainCode: 502, betaCode: 503, hosts: []string{mainHost, betaHost}},
+	} {
+		t.Run(example.name, func(t *testing.T) {
+			t.Parallel()
+			var searches []string
+			var query string
+			client := mockYandex(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.Path {
+				case "/ws/2/recording":
+					searches = append(searches, r.URL.Host)
+					if len(searches) == 1 {
+						query = r.URL.RawQuery
+					}
+					if r.URL.RawQuery != query {
+						t.Fatalf("search query changed between hosts: %s", r.URL.RawQuery)
+					}
+					code := example.mainCode
+					if r.URL.Host == betaHost {
+						code = example.betaCode
+					}
+					if code != 200 {
+						return upstreamResult(code, "")
+					}
+					return upstreamResult(200, `{"count":1,"recordings":[{"id":"`+fixtureRecording+`","title":"Test Song",
+						"length":182000,"artist-credit":[{"name":"Test Artist"}]}]}`)
+				case "/ws/2/recording/" + fixtureRecording:
+					return upstreamResult(200, `{"relations":[]}`)
+				default:
+					t.Fatalf("unexpected provider request to %s", r.URL)
+					return nil, nil
+				}
+			}).http
+			item := track{ID: "101", Title: "Test Song", DurationMS: 182500, Artists: []artist{{Name: "Test Artist"}}}
+			a := referenceFixtureApp(t, client, item)
+			a.musicBrainz.musicBrainzURL = "https://musicbrainz.org/ws/2"
+			body := collectionRequester(t, a)("POST", "/api/collection/tracks/101/reference", "owner", 200)
+			result := decodeTrackReference(t, body)
+			if !slices.Equal(searches, example.hosts) || result.Unavailable == example.found ||
+				(len(result.Entries) > 0) != example.found {
+				t.Fatalf("expected requests to %v (match %t), got %v and %s", example.hosts, example.found, searches, body)
 			}
 		})
 	}

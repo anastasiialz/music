@@ -450,7 +450,7 @@ func main() {
 				Timeout:       12 * time.Second,
 				CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 			},
-			musicBrainzURL:       strings.TrimRight(env("MUSICBRAINZ_BASE_URL", "https://musicbrainz.org/ws/2"), "/"),
+			musicBrainzURL:       strings.TrimRight(env("MUSICBRAINZ_BASE_URL", musicBrainzDefaultURL), "/"),
 			musicBrainzUserAgent: env("MUSICBRAINZ_USER_AGENT", "MyMusicLibrary/1.1 (local personal music analytics)"),
 			rate:                 requestPacer{interval: 1050 * time.Millisecond},
 		},

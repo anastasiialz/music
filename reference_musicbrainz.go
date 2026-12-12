@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -15,6 +16,8 @@ var (
 	musicBrainzID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 	isrcPattern   = regexp.MustCompile("^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
 )
+
+const referenceMusicBrainzTimeout = 12 * time.Second
 
 type referenceCredit struct {
 	Name   string          `json:"name"`
@@ -36,6 +39,11 @@ type referenceRecording struct {
 	Disambiguation string                `json:"disambiguation"`
 	Credits        []referenceCredit     `json:"artist-credit"`
 	Releases       []referenceRelease    `json:"releases"`
+}
+
+type referenceRecordingResults struct {
+	Count      int
+	Recordings []referenceRecording
 }
 
 type referenceEntity struct {
@@ -68,17 +76,33 @@ func (s *musicBrainzClient) findReferenceRecording(ctx context.Context, input re
 	} else {
 		isrc = ""
 	}
-	var response struct {
-		Count      int
-		Recordings []referenceRecording
-	}
-	err := s.getReferenceMusicBrainz(ctx, "/recording", url.Values{
+	response, err := s.searchReferenceRecordings(ctx, url.Values{
 		"query": {query}, "limit": {"100"}, "fmt": {"json"},
-	}, &response)
+	})
 	if err != nil || response.Count > len(response.Recordings) {
 		return referenceRecording{}, err
 	}
 	return selectReferenceRecording(response.Recordings, input, isrc), nil
+}
+
+func (s *musicBrainzClient) searchReferenceRecordings(ctx context.Context, query url.Values) (referenceRecordingResults, error) {
+	const path = "/recording"
+	var response referenceRecordingResults
+	err := s.getReferenceMusicBrainz(ctx, path, query, &response)
+	if err == nil || ctx.Err() != nil || s.musicBrainzURL != musicBrainzDefaultURL || !canTryMusicBrainzBeta(err) {
+		return response, err
+	}
+	// Keep the same pacer and Retry-After when moving to the beta search.
+	ctx, cancel := context.WithTimeout(ctx, referenceMusicBrainzTimeout)
+	defer cancel()
+	var beta referenceRecordingResults
+	betaErr := s.getWithAttempts(ctx, "https://beta.musicbrainz.org/ws/2"+path, query, &beta, 1)
+	return beta, referenceSourceError(referenceMusicBrainz, betaErr)
+}
+
+func canTryMusicBrainzBeta(err error) bool {
+	var status musicBrainzHTTPError
+	return !errors.As(err, &status) || status == http.StatusTooManyRequests || status >= 500
 }
 
 func selectReferenceRecording(candidates []referenceRecording, input referenceInput, isrc string) referenceRecording {
@@ -196,7 +220,7 @@ func (s *musicBrainzClient) referenceEntity(ctx context.Context, path string, in
 }
 
 func (s *musicBrainzClient) getReferenceMusicBrainz(ctx context.Context, path string, query url.Values, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, referenceMusicBrainzTimeout)
 	defer cancel()
 	return referenceSourceError(referenceMusicBrainz, s.get(ctx, s.musicBrainzURL+path, query, out))
 }

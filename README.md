@@ -77,7 +77,7 @@ docker compose up --build -d
 
 MusicBrainz сопоставляет название и первого указанного артиста, проверяет длительность, если она известна, и предпочитает запись с совпавшим альбомом. При отсутствии жанра записи используется жанр совпавшего альбома. Результаты сохраняются отдельно для каждого аккаунта в Docker-томе `music-data` и повторно используются при следующих запросах. Для локального запуска используется каталог `.music-cache`. Его можно задать через `MUSIC_DATA_DIR`.
 
-При недоступности основного адреса MusicBrainz можно указать `MUSICBRAINZ_BASE_URL=https://beta.musicbrainz.org/ws/2` в `.env`.
+При временном сбое поиска записи на `musicbrainz.org` фонотека один раз повторяет запрос на `beta.musicbrainz.org` с учётом общего лимита запросов и `Retry-After`. Чтобы использовать бета-адрес как основной, укажите `MUSICBRAINZ_BASE_URL=https://beta.musicbrainz.org/ws/2` в `.env`.
 
 При желании задайте `MUSICBRAINZ_USER_AGENT` со своим контактом, как рекомендует [документация MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API#Application_How_To).
 

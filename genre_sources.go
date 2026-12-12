@@ -13,6 +13,14 @@ import (
 	"unicode"
 )
 
+const musicBrainzDefaultURL = "https://musicbrainz.org/ws/2"
+
+type musicBrainzHTTPError int
+
+func (status musicBrainzHTTPError) Error() string {
+	return fmt.Sprintf("MusicBrainz HTTP %d", status)
+}
+
 type musicBrainzClient struct {
 	http                                 *http.Client
 	musicBrainzURL, musicBrainzUserAgent string
@@ -54,8 +62,7 @@ func (p *requestPacer) deferRequests(delay time.Duration) {
 	}
 }
 
-func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url.Values) (io.ReadCloser, error) {
-	const maxAttempts = 3
+func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url.Values, maxAttempts int) (io.ReadCloser, error) {
 	endpoint += "?" + query.Encode()
 	for attempt := 0; ; attempt++ {
 		if err := s.rate.wait(ctx); err != nil {
@@ -70,11 +77,11 @@ func (s *musicBrainzClient) open(ctx context.Context, endpoint string, query url
 		}
 		resp.Body.Close()
 		if resp.StatusCode != 429 && resp.StatusCode != 503 {
-			return nil, fmt.Errorf("genre provider HTTP %d", resp.StatusCode)
+			return nil, musicBrainzHTTPError(resp.StatusCode)
 		}
 		s.rate.deferRequests(musicBrainzRetryDelay(resp.Header.Get("Retry-After"), attempt))
 		if attempt+1 == maxAttempts {
-			return nil, fmt.Errorf("genre provider HTTP %d", resp.StatusCode)
+			return nil, musicBrainzHTTPError(resp.StatusCode)
 		}
 	}
 }
@@ -100,7 +107,11 @@ func musicBrainzRetryDelay(retryAfter string, attempt int) time.Duration {
 }
 
 func (s *musicBrainzClient) get(ctx context.Context, endpoint string, query url.Values, out any) error {
-	body, err := s.open(ctx, endpoint, query)
+	return s.getWithAttempts(ctx, endpoint, query, out, 3)
+}
+
+func (s *musicBrainzClient) getWithAttempts(ctx context.Context, endpoint string, query url.Values, out any, attempts int) error {
+	body, err := s.open(ctx, endpoint, query, attempts)
 	if err != nil {
 		return err
 	}
